@@ -41,10 +41,10 @@ This tool does not pretend otherwise. The **desktop profile is the default**:
 it installs Xorg with the `fbdev` driver, **JWM** (Joe's Window Manager, about
 0.4 MiB), `xterm`, DejaVu fonts, and a right-click menu with Terminal, `mc`,
 WiFi, sound, calculator and clock. `startx` launches it. Upstream's built-in
-bottom-screen keyboard works in the console; for X11, `pm3ds-keyboard` uses
-`onboard` if you install the optional package, with `matchbox-keyboard` and
-`xvkbd` fallbacks. The custom matchbox layout includes Shift, Backspace, Enter,
-Tab, Ctrl, Alt, space and arrows.
+bottom-screen keyboard works in the console; for X11 the desktop profile
+installs `onboard` (GTK on-screen keyboard), with `matchbox-keyboard` and
+`xvkbd` fallbacks for other setups. The custom matchbox layout includes Shift,
+Backspace, Enter, Tab, Ctrl, Alt, space and arrows.
 
 Packages are installed **without qemu** by resolving the ARMv6 repository and
 unpacking the `.xbps` archives into the rootfs. qemu-user is still supported if
@@ -60,7 +60,8 @@ you have it, but it is no longer required for the desktop.
 - The console must support chainloading `.firm` payloads.
 
 **On the Linux PC**
-- A microSD card of **2 GB or more** (4 GB+ recommended) and a card reader.
+- A microSD card of **4 GB or more** (8 GB+ recommended) and a card reader.
+  The desktop profile uses roughly 1 GB of space once unpacked.
 - Python 3.9+.
 - `sfdisk`, `mkfs.vfat`, `mkfs.ext4`, `tar`, `curl`, `lsblk`, `findmnt`,
   `partprobe`/`blockdev`. These are standard on Arch, Debian/Ubuntu, Fedora and
@@ -133,7 +134,7 @@ pm3ds-status       # system / battery / network summary
 pm3ds-wifi         # connect to a WiFi network
 pm3ds-sound        # probe/unmute audio, report the upstream limitation
 startx             # JWM desktop + xterm
-pm3ds-keyboard     # optional X11 on-screen keyboard
+pm3ds-keyboard     # X11 on-screen keyboard (onboard)
 ```
 
 The installer also puts Luma3DS's `boot.firm` on the FAT partition, because it

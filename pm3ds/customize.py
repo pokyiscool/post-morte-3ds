@@ -33,6 +33,8 @@ DESKTOP_PACKAGES = STANDARD_PACKAGES + [
     "xcalc",
     "xclock",
     "dejavu-fonts-ttf",
+    # GTK on-screen keyboard for X11 (the console has its own bottom-screen one).
+    "onboard",
     # Networking and audio helpers.
     "wpa_supplicant",
     "dhcpcd",

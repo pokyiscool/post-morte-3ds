@@ -66,6 +66,7 @@ def test_package_sets_include_essentials() -> None:
     assert "xf86-video-fbdev" in desktop
     assert "jwm" in desktop
     assert "xterm" in desktop
+    assert "onboard" in desktop  # X11 on-screen keyboard
     # These are not in the Void ARMv6 repository and must not be required.
     assert "matchbox-keyboard" not in desktop
     assert "xvkbd" not in desktop
