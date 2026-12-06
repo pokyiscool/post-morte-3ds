@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "post-morte-3ds"
+version = "0.2.0"
+description = "Install 3DS-Linux (Void Linux ARMv6) on a Nintendo 3DS microSD card, with Xorg/JWM, WiFi and sound helpers."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "post-morte-3ds" }]
+keywords = ["nintendo", "3ds", "linux", "3dslinux", "void-linux", "homebrew"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: System :: Installation/Setup",
+]
+
+[project.scripts]
+pm3ds = "pm3ds.cli:main"
+
+[tool.setuptools]
+packages = ["pm3ds"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

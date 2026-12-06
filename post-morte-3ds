@@ -1,0 +1,4 @@
+#!/bin/sh
+# Run post-morte-3ds directly from a checkout, without installing it.
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m pm3ds "$@"
