@@ -3,7 +3,7 @@
 Turn a Nintendo 3DS microSD card into a **real Linux system**.
 
 `post-morte-3ds` is a host-side installer for
-[**3DS-Linux**](https://3dslinux.org) — a working Void Linux (ARMv6) port that
+[**3DS-Linux**](https://3dslinux.org): a working Void Linux (ARMv6) port that
 boots on original 3DS, 2DS, 3DS XL and New 3DS consoles through the Luma3DS
 chainloader. It detects the card, asks a short setup questionnaire, partitions
 it (FAT32 + ext4), downloads the official images, and adds a post-morte-3ds
@@ -11,142 +11,511 @@ starter layer: **Xorg + JWM**, helper commands, WiFi and sound scripts, and
 first-boot package provisioning.
 
 > **What this is not:** it is not a fake "Linux-like" app. It installs the real
-> Linux kernel and userland. It is also not magic: the 3DS still boots Linux
-> **only** when you hold **Y** at power-on, and the console must already have
-> custom firmware (Luma3DS + GodMode9). The SD card cannot install CFW or force
-> the 3DS to boot by itself.
->
-> **There is no GodMode9 installer step.** You run `pm3ds` on a Linux PC. The
-> prepared card is then inserted into the 3DS and Linux is started with **Y**.
-> GodMode9 is used once, separately, to dump the WiFi firmware.
+> Linux kernel and userland. It is also not magic: the 3DS boots Linux **only**
+> when you hold **Y** at power-on, and the console must already have custom
+> firmware (Luma3DS + GodMode9). The SD card cannot install CFW or force the
+> 3DS to boot Linux by itself.
 
 ---
 
-## What actually works (upstream 3DS-Linux)
+## Status at a glance
 
 | Feature | Status |
 | --- | --- |
 | Boot to a TTY | ✅ original 3DS / 2DS / 3DS XL, and New models |
 | 128 MB RAM usable (256 MB on New) | ✅ |
 | SD card access | ✅ |
-| **Virtual keyboard on the bottom screen** | ✅ (built into 3DS-Linux) |
+| Virtual keyboard on the bottom screen | ✅ built into 3DS-Linux |
 | Top screen 400×240 framebuffer | ✅ |
-| WiFi (Atheros AR6014) | ✅ after importing firmware from your own console |
-| X11 / lightweight desktops | ✅ |
+| X11 / lightweight desktops | ✅ Xorg + JWM + xterm + onboard |
 | Battery status, circle pad as mouse | ✅ |
-| Sound | ❌ not supported upstream |
+| Sound | ❌ no working audio driver upstream |
 | Power-off from Linux | ⚠️ kernel panics just before power-off |
+| WiFi (Atheros AR6014) | ⚠️ firmware import implemented, but the published kernel ships no matching `ath6kl` modules — see [WiFi](#wifi-firmware-experimental) |
 
-This tool does not pretend otherwise. The **desktop profile is the default**:
-it installs Xorg with the `fbdev` driver, **JWM** (Joe's Window Manager, about
-0.4 MiB), `xterm`, DejaVu fonts, and a right-click menu with Terminal, `mc`,
-WiFi, sound, calculator and clock. `startx` launches it. Upstream's built-in
-bottom-screen keyboard works in the console; for X11 the desktop profile
-installs `onboard` (GTK on-screen keyboard), with `matchbox-keyboard` and
-`xvkbd` fallbacks for other setups. The custom matchbox layout includes Shift,
-Backspace, Enter, Tab, Ctrl, Alt, space and arrows.
+The **desktop profile is the default**. It installs Xorg with the `fbdev`
+driver, **JWM** (Joe's Window Manager, about 0.4 MiB), `xterm`, DejaVu fonts,
+`onboard` (GTK on-screen keyboard), and a right-click menu with Terminal,
+`mc`, WiFi, sound, calculator and clock. `startx` launches it.
 
 Packages are installed **without qemu** by resolving the ARMv6 repository and
-unpacking the `.xbps` archives into the rootfs. qemu-user is still supported if
-you have it, but it is no longer required for the desktop.
+unpacking the `.xbps` archives directly into the rootfs. qemu-user is still
+supported if you have it, but it is not required.
 
 ---
 
-## Requirements
+## Contents
 
-**On the 3DS**
-- Custom firmware already installed: **Luma3DS** + **GodMode9**
-  (follow [3ds.hacks.guide](https://3ds.hacks.guide) if needed).
-- The console must support chainloading `.firm` payloads.
-
-**On the Linux PC**
-- A microSD card of **4 GB or more** (8 GB+ recommended) and a card reader.
-  The desktop profile uses roughly 1 GB of space once unpacked.
-- Python 3.9+.
-- `sfdisk`, `mkfs.vfat`, `mkfs.ext4`, `tar`, `curl`, `lsblk`, `findmnt`,
-  `partprobe`/`blockdev`. These are standard on Arch, Debian/Ubuntu, Fedora and
-  Void.
-- Optional: `qemu-user` + binfmt support. Not needed: the installer unpacks the
-  ARM packages directly. It is only useful if you want to run ARM programs on
-  the PC side.
+1. [Status at a glance](#status-at-a-glance)
+2. [Before you start](#before-you-start)
+3. [Back up the card first](#step-0--back-up-the-card-first)
+4. [Install the host prerequisites](#step-1--install-the-host-prerequisites)
+5. [Get the installer](#step-2--get-the-installer)
+6. [Detect the card](#step-3--detect-the-card)
+7. [Install 3DS-Linux](#step-4--install-3ds-linux)
+8. [Verify the card](#step-5--verify-the-card)
+9. [Boot on the 3DS](#step-6--boot-on-the-3ds)
+10. [First boot inside Linux](#step-7--first-boot-inside-linux)
+11. [Everyday use](#everyday-use)
+12. [WiFi firmware](#wifi-firmware-experimental)
+13. [Sound](#sound)
+14. [Offline install](#offline-install)
+15. [Command reference](#command-reference)
+16. [Troubleshooting](#troubleshooting)
+17. [Restore your backup](#restore-your-backup)
+18. [How it is put together](#how-it-is-put-together)
 
 ---
 
-## Install the tool
+## Before you start
+
+**You need:**
+
+- A Nintendo 3DS, 2DS, 3DS XL, New 3DS or New 2DS XL with **Luma3DS** and
+  **GodMode9** already installed. If it is not modded yet, follow
+  [3ds.hacks.guide](https://3ds.hacks.guide) first.
+- A microSD card of **4 GB or more** (8 GB+ recommended). The desktop profile
+  uses roughly 1 GB once unpacked, before your own files.
+- A microSD card reader for your PC.
+- A Linux PC with Python 3.9+ and the tools listed in
+  [Step 1](#step-1--install-the-host-prerequisites).
+- A **backup of the card**. The installer erases and repartitions the whole
+  device.
+
+**Read this once:**
+
+- The FAT32 partition is the one the 3DS and Luma3DS see. Your original 3DS
+  data (games, saves, `Nintendo 3DS/`, `luma/`, `gm9/`) will be erased.
+- The ext4 partition is the Linux root filesystem. Windows cannot read it.
+- Linux starts with **Y**, not by default. Normal power-on still boots the 3DS
+  home menu.
+- New 3DS support exists upstream but is less tested than original models.
+  The installer warns you and includes both device trees.
+
+---
+
+## Step 0 — Back up the card first
+
+Do not skip this. The installer wipes the card.
+
+### Option A: full image (safest, recommended especially with an emuNAND)
+
+A full image preserves the partition table, hidden emuNAND partitions, boot
+sectors and every file exactly.
 
 ```sh
+# Find the whole-disk device, for example /dev/sdb (not /dev/sdb1).
+lsblk -o NAME,SIZE,TYPE,RM,FSTYPE,LABEL,MOUNTPOINTS
+
+# Unmount anything the desktop mounted.
+sudo umount /dev/sdb?* 2>/dev/null || true
+
+# Copy the entire device to a file. Use the whole disk, not a partition.
+sudo dd if=/dev/sdb of="$HOME/3ds-card-backup.img" bs=16M status=progress conv=fsync
+
+# Record and check the checksum.
+sha256sum "$HOME/3ds-card-backup.img" | tee "$HOME/3ds-card-backup.img.sha256"
+sha256sum -c "$HOME/3ds-card-backup.img.sha256"
+```
+
+A 117 GB card needs 117 GB of free space. If that is too much, use option B
+**only if you are sure the card has no emuNAND/hidden partitions**.
+
+### Option B: file-level backup (space-saving)
+
+```sh
+sudo mkdir -p /mnt/3ds-card
+sudo mount /dev/sdb1 /mnt/3ds-card
+mkdir -p "$HOME/3ds-card-backup"
+sudo rsync -aH --info=progress2 /mnt/3ds-card/ "$HOME/3ds-card-backup/"
+sudo umount /mnt/3ds-card
+
+# Compare file lists and sizes.
+diff -r --no-dereference /mnt/3ds-card "$HOME/3ds-card-backup" 2>/dev/null || true
+du -sh "$HOME/3ds-card-backup"
+```
+
+If you use option B, keep the card's partition table information too:
+
+```sh
+sudo sfdisk -d /dev/sdb > "$HOME/3ds-card-backup/partition-table.txt"
+```
+
+Now you can safely continue.
+
+---
+
+## Step 1 — Install the host prerequisites
+
+The installer uses standard system tools. It does not need a compiler, Docker,
+or an ARM emulator.
+
+### Arch Linux / Manjaro
+
+```sh
+sudo pacman -S --needed python sudo util-linux dosfstools e2fsprogs \
+  tar curl openssl
+```
+
+### Debian / Ubuntu / Linux Mint
+
+```sh
+sudo apt update
+sudo apt install -y python3 python3-pip sudo util-linux dosfstools \
+  e2fsprogs tar curl openssl
+```
+
+### Fedora
+
+```sh
+sudo dnf install -y python3 sudo util-linux dosfstools e2fsprogs \
+  tar curl openssl
+```
+
+### Void Linux
+
+```sh
+sudo xbps-install -Sy python3 sudo util-linux dosfstools e2fsprogs \
+  tar curl openssl
+```
+
+`qemu-user` and binfmt are **optional**. Leave them out unless you specifically
+want to run ARM binaries on the PC.
+
+---
+
+## Step 2 — Get the installer
+
+```sh
+git clone https://github.com/pokyiscool/post-morte-3ds.git
 cd post-morte-3ds
+```
+
+Run it directly from the checkout:
+
+```sh
+./post-morte-3ds --help
+```
+
+Or install it into a virtual environment:
+
+```sh
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -e .
+pm3ds --help
 ```
 
-Or run it without installing:
-
-```sh
-./post-morte-3ds --help          # wrapper in this repo
-python3 -m pm3ds --help          # module form
-```
+The GitHub releases/images are downloaded on demand and cached in
+`~/.cache/post-morte-3ds/images/`.
 
 ---
 
-## Use it
+## Step 3 — Detect the card
 
-### 1. Plug in the card
-
-```sh
-pm3ds detect       # show disks, flag the likely 3DS card
-pm3ds doctor       # check host tools, qemu, and network
-```
-
-### 2. Install (asks the setup questions)
+Insert the microSD card into the PC and run:
 
 ```sh
-pm3ds install
+./post-morte-3ds detect
 ```
 
-The questionnaire asks:
+You should see one removable disk that matches the card's size, for example:
 
-- which 3DS model (New vs original),
-- FAT32 partition size (default 1024 MiB),
-- install profile: `desktop` (default), `standard`, or `minimal`,
-- hostname, timezone, keyboard layout (us / uk / de / fr / dvorak / colemak),
-- root password (Enter keeps the upstream default `a`),
-- window manager for the desktop profile (default **jwm**),
-- whether to download and unpack packages from this PC now.
+```text
+NAME    SIZE TYPE  RM  FSTYPE LABEL      MOUNTPOINTS
+sda    117G disk   1
+└─sda1 117G part   1  vfat   AMAZON SD  /run/media/you/AMAZON SD
+```
 
-Then it shows a summary and requires you to **type the full device path**
-(e.g. `/dev/sdb`) before erasing anything. In non-interactive mode (`--yes`)
-the explicit `--device` you passed is treated as the confirmation, so only use
-`--yes` when you are certain of the path.
-
-### 3. Boot the 3DS
-
-1. Power off.
-2. Hold **Y** and press power.
-3. `FIRM Linux Loader` appears, then Linux boots.
-4. Log in as `root`, password `a` (or the one you chose).
-
-### 4. First boot on the console
+Check the host environment too:
 
 ```sh
-pm3ds-status       # system / battery / network summary
-pm3ds-wifi         # connect to a WiFi network
-pm3ds-sound        # probe/unmute audio, report the upstream limitation
-startx             # JWM desktop + xterm
-pm3ds-keyboard     # X11 on-screen keyboard (onboard)
+./post-morte-3ds doctor
 ```
 
-The installer also puts Luma3DS's `boot.firm` on the FAT partition, because it
-reformats that partition. If the console has Luma3DS in CTRNAND it would still
-boot without it, but having `boot.firm` on the card makes the card self-contained.
+This reports missing tools, qemu availability and network access. Fix anything
+marked as a problem before continuing.
+
+> **Important:** the device you pass to the installer is the **whole disk**
+> (`/dev/sda`), not a partition (`/dev/sda1`). Passing the wrong disk will
+> destroy it.
+
+---
+
+## Step 4 — Install 3DS-Linux
+
+### Interactive install (recommended)
+
+```sh
+./post-morte-3ds install
+```
+
+Run it from a terminal. It asks for your administrator password when it needs
+to mount, format or write the card. If you launch it from a GUI without a
+terminal, use a graphical polkit prompt instead:
+
+```sh
+pkexec env HOME="$HOME" XDG_CACHE_HOME="$HOME/.cache" \
+  "$PWD/post-morte-3ds" install
+```
+
+The questionnaire looks like this (defaults in **bold**):
+
+| Question | Recommended answer |
+| --- | --- |
+| Which 3DS model? | **New 3DS / New 2DS XL** or Original 3DS / 2DS / 3DS XL |
+| FAT32 partition size | **1024 MiB** (enough for Luma3DS, kernel, saves) |
+| Install profile | **desktop** — Xorg + JWM + xterm |
+| Desktop window manager | **jwm** |
+| Hostname | **3ds** |
+| Timezone | your local zone, e.g. `America/New_York` |
+| Keyboard layout | **us**, or `uk`, `de`, `fr`, `dvorak`, `colemak` |
+| Root password | your choice; press Enter for the upstream default `a` |
+| Install packages now? | **yes** — downloads and unpacks them on this PC |
+
+Then the installer prints a summary and asks you to **type the exact device
+path** before erasing anything.
+
+### Non-interactive install
+
+Use this only when you are certain of the device path:
+
+```sh
+./post-morte-3ds install \
+  --device /dev/sda \
+  --model new \
+  --install-mode desktop \
+  --wm jwm \
+  --fat-size 1024 \
+  --hostname 3ds \
+  --timezone America/New_York \
+  --keymap us \
+  --password 'choose-a-password' \
+  --yes
+```
+
+With `--yes`, the explicit `--device` you passed is treated as the destructive
+confirmation. There is no second prompt.
+
+### What the installer does
+
+1. Validates the target and refuses the disk that backs your running system.
+2. Downloads `rootfs.tar.gz` and `sd_files.tar.gz` **before** touching the card.
+3. Repartitions the card: 1 GiB FAT32 + the rest as ext4.
+4. Writes Luma3DS `boot.firm`, the kernel/DTBs, and
+   `luma/payloads/y_firm_linux_loader.firm` to FAT32.
+5. Extracts the Void Linux root filesystem to ext4.
+6. Writes the WiFi helper, sound helper, status helper, JWM session,
+   keyboard configuration and first-boot instructions.
+7. Resolves and unpacks the ARMv6 packages directly (no qemu).
+8. Prints the login details and boot instructions.
+
+A desktop install normally installs about 300 packages, including
+dependencies.
+
+---
+
+## Step 5 — Verify the card
+
+The installer prints `post-morte-3ds 0.4.0 is installed on /dev/sda`. You can
+also verify the two partitions yourself:
+
+```sh
+lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL
+sudo mkdir -p /mnt/3ds-fat /mnt/3ds-root
+sudo mount /dev/sda1 /mnt/3ds-fat
+sudo mount /dev/sda2 /mnt/3ds-root
+
+ls /mnt/3ds-fat
+# boot.firm  linux  luma  gm9  pm3ds  POST-MORTE-3DS-README.txt
+
+ls /mnt/3ds-fat/linux
+# zImage  nintendo3ds_ctr.dtb  nintendo3ds_ktr.dtb  arm9linuxfw.bin
+
+ls /mnt/3ds-fat/luma/payloads
+# y_firm_linux_loader.firm
+
+ls /mnt/3ds-root/usr/local/bin
+# pm3ds-keyboard  pm3ds-sound  pm3ds-status  pm3ds-wifi ...
+
+sudo umount /mnt/3ds-root /mnt/3ds-fat
+```
+
+`boot.firm` is Luma3DS. Without it, the console needs Luma3DS in CTRNAND to
+start the Y payload. With it, the card is self-contained.
+
+---
+
+## Step 6 — Boot on the 3DS
+
+1. **Eject the card** from the PC. The installer has already unmounted and
+   synced it, but run `sync` if you want to be extra sure.
+2. Insert the card into the 3DS.
+3. Power the 3DS **off completely**.
+4. **Hold Y**, then press the power button. Keep holding Y until the
+   **FIRM Linux Loader** appears.
+5. Wait for the kernel messages to finish and the login prompt to appear.
+6. Log in:
+   - username: `root`
+   - password: the one you chose in Step 4 (or `a` if you kept the default)
+
+If the 3DS home menu boots instead of Linux, see
+[Linux does not start when holding Y](#linux-does-not-start-when-holding-y).
+
+---
+
+## Step 7 — First boot inside Linux
+
+Check that everything the installer wrote is present and working:
+
+```sh
+pm3ds-status       # hostname, uptime, memory, battery, network interfaces
+pm3ds-sound        # probes audio and honestly reports the upstream limitation
+pm3ds-wifi         # WiFi wizard (see the limitation below)
+```
+
+Start the desktop:
+
+```sh
+startx
+```
+
+You should get JWM with a taskbar at the bottom of the top screen. Right-click
+the desktop, or press the **Menu** tray button, for:
+
+- Terminal (`xterm`)
+- Midnight Commander (`mc`)
+- WiFi setup
+- Sound check
+- System status
+- Calculator and clock
+- Restart / Exit / Power off
+
+The 3DS top screen is only 400×240, so keep windows small. The bottom screen
+virtual keyboard works in the console; inside X11 use the `onboard` on-screen
+keyboard:
+
+```sh
+pm3ds-keyboard &
+```
+
+Useful first commands:
+
+```sh
+passwd                 # change the root password
+pm3ds-provision        # retry the starter packages (needs working WiFi)
+xbps-install -Syu      # update the system (needs working WiFi)
+poweroff               # may kernel-panic just before shutting down
+```
+
+To leave the desktop, close JWM from its menu or press `Ctrl+Alt+Backspace`.
+
+---
+
+## Everyday use
+
+- **Boot Linux:** hold **Y** at power-on.
+- **Boot the 3DS home menu:** power on normally.
+- **FAT32 partition:** visible to the 3DS, Luma3DS and GodMode9 as usual.
+- **Linux partition:** ext4; Windows cannot read it. From Linux, mount it with
+  `sudo mount /dev/sdX2 /mnt`.
+- **Card in a PC:** Linux can read both partitions; Windows sees only FAT32.
+- **Saves and games:** keep them on FAT32 if you also use the 3DS home menu.
+
+---
+
+## WiFi firmware (experimental)
+
+The 3DS uses an Atheros **AR6014** with no usable firmware in ROM. Nintendo's
+firmware must be dumped from **your own** console; it cannot be redistributed.
+
+The installer already copies the dump script to the card:
+
+`gm9/scripts/wifi_fw.gm9`
+
+### Dump the firmware from your console
+
+1. Power off, hold **START**, press power → GodMode9.
+2. `HOME` → `Scripts...` → `wifi_fw`.
+3. Confirm the prompt. GodMode9 reads the NWM system module from SysNAND
+   (read-only) and writes `wifi_fw.code` to the FAT partition.
+4. Power off, put the card back in the PC.
+
+### Convert and install it
+
+```sh
+./post-morte-3ds wifi \
+  --rootfs-dev /dev/sda2 \
+  --app /path/to/wifi_fw.code
+```
+
+`pm3ds` finds the NWM firmware blocks in the dump and writes the `AR6014FW`
+container to:
+
+```text
+/usr/lib/firmware/ath6k/AR6014/hw1.0/fw-ar6014.bin
+```
+
+`--fat-dev /dev/sda1` also re-stages the GodMode9 script.
+
+### Honest limitation
+
+The published `sd_files.tar.gz` kernel builds `ath6kl` as a module
+(`CONFIG_ATH6KL=m`), but the published rootfs contains no matching
+`/lib/modules`. The AR6014 driver therefore cannot load with the stock images,
+and WiFi will not come up even with the firmware file present. `pm3ds-wifi`
+checks for the driver and reports this instead of pretending the network is
+configured.
+
+WiFi becomes usable only after installing a kernel + modules build that
+includes `ath6kl_sdio`. The firmware side of this installer is already in
+place for that case.
+
+---
+
+## Sound
+
+Upstream 3DS-Linux has **no working audio driver**. `pm3ds-sound` probes the
+ALSA devices, tries the available mixers, and reports failure honestly. This is
+not an installer bug and cannot be fixed by changing a setting.
+
+---
+
+## Offline install
+
+If the 3DS-Linux host is unreachable or you want a fully offline install,
+download these files into one directory:
+
+```text
+rootfs.tar.gz       required
+sd_files.tar.gz     required
+boot.firm           optional here; otherwise downloaded from Luma3DS
+modules.tar         optional, only with --modules
+```
+
+Then:
+
+```sh
+./post-morte-3ds install --image-dir ./images --no-download
+```
+
+`wifi_fw.gm9` ships inside this package, so it is not downloaded.
+
+If the upstream host is unreachable, point the downloader at a mirror:
+
+```sh
+PM3DS_MIRROR=https://your.mirror/3dslinux-files ./post-morte-3ds install
+```
+
+By default the downloader falls back to the project's GitHub LFS mirror for
+`rootfs.tar.gz` and `sd_files.tar.gz`.
 
 ---
 
 ## Command reference
 
 ```text
-pm3ds detect                 list block devices, identify the SD card
+pm3ds detect                 list block devices and identify the SD card
 pm3ds doctor                 check prerequisites and connectivity
 pm3ds install                interactive installer
 pm3ds watch                  wait for a card to be plugged in, then install
@@ -154,164 +523,203 @@ pm3ds wifi                   stage the GM9 script / import WiFi firmware
 pm3ds customize              install Void packages into an existing rootfs
 ```
 
-Useful install flags:
+Useful `install` flags:
 
 ```text
---device /dev/sdb            non-interactive target
+--device /dev/sdb            whole disk to erase
 --model new|old
 --fat-size 1024              MiB
 --rootfs-size 4096           MiB (default: rest of card)
 --install-mode minimal|standard|desktop
---keymap dvorak
+--wm jwm|twm|icewm|none
+--hostname 3ds
+--timezone America/New_York
+--keymap us|uk|de|fr|dvorak|colemak
+--password 'secret'          root password
+--packages 'nano git htop'   extra Void packages
 --image-dir ./images         use pre-downloaded images (offline)
 --no-download                only use the cache
 --no-extras                  plain upstream 3DS-Linux install
 --modules                    also apply the optional modules.tar overlay
---no-customize               stage packages for first boot instead
+--no-customize               skip PC-side package install; write a first-boot
+                             pm3ds-provision script that needs WiFi instead
+--update                     full xbps update before installing packages
+--wifi-app ./wifi_fw.code    import WiFi firmware during install
+--force-unsafe               allow a non-removable disk (dangerous)
 --dry-run                    print every action, change nothing
+--yes, -y                    no prompts; use defaults
 ```
 
-### Offline install
+`pm3ds wifi` flags:
 
-Download these files from <https://3dslinux.org/downloads> into one
-directory, then:
-
-```sh
-pm3ds install --image-dir ./images --no-download
+```text
+--fat-dev /dev/sdb1          stage gm9/scripts/wifi_fw.gm9 on FAT32
+--rootfs-dev /dev/sdb2       ext4 partition that receives fw-ar6014.bin
+--app ./wifi_fw.code         NWM .code dump (or AR6014FW container)
+--skip-gm9                   do not copy the GodMode9 script
 ```
 
-```
-rootfs.tar.gz       required
-sd_files.tar.gz     required
-boot.firm           optional in the directory; otherwise downloaded from Luma3DS
-modules.tar         optional (only with --modules)
-```
+`pm3ds customize` flags:
 
-`wifi_fw.gm9` ships inside this package, so it is not downloaded. The bundled
-GM9 script dumps the NWM module's decompressed `.code`; `pm3ds wifi` converts
-it to the AR6014 container locally.
-
-If the upstream host is unreachable, point the downloader at a mirror:
-
-```sh
-PM3DS_MIRROR=https://your.mirror/3dslinux-files pm3ds install
-```
-
-By default the downloader automatically falls back to the project's GitHub LFS
-mirror for `rootfs.tar.gz` and `sd_files.tar.gz`.
-
----
-
-## WiFi firmware (experimental; the shipped kernel has no driver module)
-
-Nintendo/Atheros firmware cannot legally be redistributed, so it is extracted
-from **your own** console:
-
-1. The installer already copied `gm9/scripts/wifi_fw.gm9` to the card.
-2. On the 3DS: power off, hold **START**, press power → GodMode9.
-3. `HOME` → `Scripts...` → `wifi_fw`. This writes `wifi_fw.code` (NWM's
-   decompressed ExeFS code) to the FAT partition.
-4. Power off, put the card in the PC.
-5. Import it:
-
-```sh
-pm3ds wifi --rootfs-dev /dev/sdb2 --app /path/to/wifi_fw.code
-```
-
-`pm3ds` finds the NWM firmware blocks in the dump and writes the `AR6014FW`
-container to `/usr/lib/firmware/ath6k/AR6014/hw1.0/fw-ar6014.bin` on the ext4
-partition. `--fat-dev /dev/sdb1` also (re)stages the GodMode9 script.
-
-**Honest limitation:** the published `sd_files.tar.gz` kernel builds `ath6kl`
-as a module (`CONFIG_ATH6KL=m`), but the published rootfs contains no matching
-`/lib/modules`. So the AR6014 driver cannot load with the stock images, and
-WiFi will not come up even with the firmware file present. `pm3ds-wifi` checks
-for the driver and says so instead of claiming success. WiFi becomes usable
-only after installing a kernel + modules build that includes `ath6kl_sdio`.
-
----
-
-## Partition layout
-
-MBR, 1 MiB aligned:
-
-| # | Type | Label | Contents |
-| - | ---- | ----- | -------- |
-| 1 | FAT32 | `3DS-SD` | Luma3DS `boot.firm`, `luma/payloads`, `/linux` kernel + DTB, save data |
-| 2 | ext4 | `void` | Void Linux ARMv6 root filesystem, Xorg + JWM |
-
-The card is fully erased and re-partitioned. **Back up game saves first.**
-
----
-
-## Safety model
-
-- Refuses to touch the disk that backs the running system (`/`, `/boot`, swap).
-- Refuses non-removable disks unless `--force-unsafe` is given.
-- Requires the exact device path to be typed before erasing.
-- Unmounts desktop auto-mounts first.
-- Downloads images **before** wiping, so a failed download leaves the card intact.
-- `--dry-run` prints every command without executing it.
-
-Still: partitioning is destructive. Double-check `pm3ds detect` before you
-confirm.
-
----
-
-## How it is put together
-
-```
-pm3ds/
-  cli.py         argparse commands
-  install.py     questionnaire + install orchestration
-  detect.py      lsblk parsing, system-disk protection, card guessing
-  layout.py      MBR partition math (unit tested)
-  partition.py   sfdisk + mkfs
-  downloads.py   official image cache with resume
-  rootfs.py      mount / extract / write files as root
-  extras.py      JWM/xterm session, helper scripts, keyboard, identity
-  offline.py     resolve + unpack ARMv6 .xbps packages without qemu
-  customize.py   qemu/chroot path, with offline fallback
-  wifi.py        GM9 staging + firmware import
-  ui.py          prompts and non-interactive defaults
-tests/           layout, detection, extras, package tests
-```
-
-Run the tests:
-
-```sh
-pytest -q
+```text
+--rootfs-dev /dev/sdb2       ext4 partition of an already-installed card
+--mode minimal|standard|desktop
+--packages 'nano git htop'
+--update
 ```
 
 ---
 
 ## Troubleshooting
 
-**"No removable SD card detected."**
-Use a USB card reader; some internal readers report `rm=0`. `pm3ds detect`
-shows all disks. Only use `--force-unsafe` if you are certain of the device.
+### "No removable SD card detected."
 
-**The desktop does not start (`startx` fails).**
-Check `/var/log/Xorg.0.log`. The desktop profile needs the packages to have been
-installed; if you skipped them, run `pm3ds-provision` on the console (WiFi
-required) or rerun `pm3ds customize --rootfs-dev /dev/sdX2 --mode desktop` from
-the PC. The fbdev driver only works on the 3DS framebuffer, not on a PC.
+Use a USB card reader; some internal readers report `rm=0`. Run
+`pm3ds detect` and look for the disk whose size matches the card. Only use
+`--force-unsafe` if you are certain of the device.
 
-**No qemu / ARM binfmt.**
+### "Linux does not start when holding Y"
+
+Check, in order:
+
+1. Luma3DS is installed and boots at all (power on normally; the home menu
+   should appear).
+2. The card contains `luma/payloads/y_firm_linux_loader.firm`.
+3. The card contains `boot.firm` at the FAT root, or the console has Luma3DS
+   in CTRNAND.
+4. You hold **Y before** pressing power and keep holding it until the loader
+   appears.
+5. Try another button name only if the payload file was renamed accordingly
+   (`x_*.firm`, `y_*.firm`, etc.).
+
+If the home menu boots, power off and retry. Do not remove the card while the
+3DS is writing save data.
+
+### The screen stays on the FIRM Linux Loader / black screen
+
+Wait 30–60 seconds; some cards are slow. If it never reaches a login prompt,
+power off, put the card back in the PC, and re-check the FAT partition with the
+commands in [Step 5](#step-5--verify-the-card). The kernel and DTBs must exist.
+
+### `startx` fails or exits immediately
+
+Read the log:
+
+```sh
+cat /var/log/Xorg.0.log
+```
+
+The `fbdev` driver only works on the 3DS framebuffer, not on a PC. If the
+desktop packages are missing, install them from the PC:
+
+```sh
+./post-morte-3ds customize --rootfs-dev /dev/sda2 --mode desktop
+```
+
+or, on the console with working WiFi:
+
+```sh
+pm3ds-provision
+```
+
+### Packages are missing
+
+The installer normally unpacks packages on the PC. If you chose
+`--no-customize` or the package step failed, run `pm3ds customize` from the PC
+while the card is plugged in. Do not run it against a mounted partition you are
+also using.
+
+### "No qemu / ARM binfmt"
+
 That is fine. Package installation uses direct `.xbps` extraction and does not
-need qemu. `pm3ds doctor` will say so.
+need qemu. `pm3ds doctor` says so explicitly.
 
-**Linux does not appear when holding Y.**
-Make sure Luma3DS is installed (on the card or in CTRNAND), the payload is in
-`luma/payloads/`, and you are holding Y *before* pressing power. If Horizon OS
-boots, power off and retry. The installer now writes `boot.firm` to the card.
+### New 3DS support
 
-**New 3DS.**
 3DS-Linux supports New models, but upstream marks them as less tested. The
-installer warns you; the DTB for both families is included in the SD files.
+installer warns you and includes the device trees for both families.
 
-**No sound / power-off panic.**
+### No sound / power-off panic
+
 Upstream limitations, not installer bugs. See <https://3dslinux.org>.
+
+### I used the wrong device
+
+Stop immediately. If the installer has not started writing, cancel it. If it
+has repartitioned another disk, restore that disk from its own backup; this
+tool cannot undo it.
+
+---
+
+## Restore your backup
+
+### Full image restore
+
+```sh
+sudo umount /dev/sdb?* 2>/dev/null || true
+sudo dd if="$HOME/3ds-card-backup.img" of=/dev/sdb bs=16M status=progress conv=fsync
+sync
+```
+
+This restores the partition table, every partition and every file exactly as
+they were.
+
+### File-level restore
+
+If you only copied files:
+
+```sh
+sudo umount /dev/sdb?* 2>/dev/null || true
+
+# Recreate a single FAT32 partition spanning the card.
+sudo sfdisk /dev/sdb <<'EOF'
+label: dos
+, , c
+EOF
+sudo mkfs.vfat -F 32 -n 3DS-SD /dev/sdb1
+
+sudo mkdir -p /mnt/3ds-card
+sudo mount /dev/sdb1 /mnt/3ds-card
+sudo rsync -aH --info=progress2 "$HOME/3ds-card-backup/" /mnt/3ds-card/
+sudo sync
+sudo umount /mnt/3ds-card
+```
+
+If the original card had an emuNAND or extra partitions, use the full image
+restore instead; file-level restore cannot recreate hidden partitions.
+
+---
+
+## How it is put together
+
+```text
+pm3ds/
+  cli.py         argparse commands
+  install.py     questionnaire + install orchestration
+  detect.py      lsblk parsing, system-disk protection, card guessing
+  layout.py      MBR partition math (unit tested)
+  partition.py   sfdisk + mkfs
+  downloads.py   official image cache with resume and LFS fallback
+  rootfs.py      mount / extract / write files as root
+  extras.py      JWM/xterm session, helper scripts, keyboard, identity
+  offline.py     resolve + unpack ARMv6 .xbps packages without qemu
+  customize.py   package profiles and install entry points
+  wifi.py        GM9 staging + firmware import
+  nwm.py         NWM .code -> AR6014FW container
+  data/          bundled GodMode9 WiFi dump script
+  ui.py          prompts and non-interactive defaults
+tests/           layout, detection, extras, package, NWM tests
+```
+
+Run the tests:
+
+```sh
+python3 -m pytest -q
+```
+
+The current test suite covers partition math, device detection, package-set
+construction, offline `.xbps` unpacking, xbps pkgdb reconstruction, keyboard
+configuration, the bundled GM9 script, and the AR6014 container builder.
 
 ---
 
