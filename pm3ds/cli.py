@@ -54,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument("--modules", action="store_true", help="also apply the optional modules.tar overlay")
     p_install.add_argument("--no-customize", dest="customize", action="store_false", help="do not install packages now")
     p_install.add_argument("--update", action="store_true", help="full xbps update before installing packages")
-    p_install.add_argument("--wifi-app", help="path to an already-extracted wifi_fw.app dump")
+    p_install.add_argument("--wifi-app", help="NWM .code dump from the GodMode9 wifi_fw script")
     p_install.add_argument(
         "--force-unsafe",
         action="store_true",
@@ -67,8 +67,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_wifi = sub.add_parser("wifi", parents=[COMMON], help="stage the GM9 script and import WiFi firmware")
     p_wifi.add_argument("--fat-dev", help="FAT32 partition of the card, e.g. /dev/sdb1")
     p_wifi.add_argument("--rootfs-dev", help="ext4 partition of the card, e.g. /dev/sdb2")
-    p_wifi.add_argument("--app", help="path to wifi_fw.app produced by the GM9 script")
-    p_wifi.add_argument("--image-dir", help="directory containing wifi_fw.gm9 and extract_wifi.py")
+    p_wifi.add_argument("--app", help="wifi_fw.code from the GM9 script (or an AR6014FW container)")
+    p_wifi.add_argument("--image-dir", help="directory containing an optional extract_wifi.py override")
     p_wifi.add_argument("--no-download", action="store_true", help="only use cached helper scripts")
     p_wifi.add_argument("--skip-gm9", action="store_true", help="do not copy the GM9 script")
 
@@ -236,20 +236,6 @@ def cmd_watch(args: argparse.Namespace) -> int:
         time.sleep(max(0.5, args.interval))
 
 
-def _small_file(name: str, args: argparse.Namespace) -> Path:
-    if getattr(args, "image_dir", None):
-        candidate = Path(args.image_dir).expanduser().resolve() / name
-        if not candidate.exists() and not args.dry_run:
-            raise PMError(f"{candidate} not found")
-        return candidate
-    if getattr(args, "no_download", False):
-        cached = downloads.cache_dir() / name
-        if not cached.exists() and not args.dry_run:
-            raise PMError(f"{cached} is not cached and --no-download was given")
-        return cached
-    return downloads.ensure_file(name, dry_run=args.dry_run)
-
-
 def cmd_wifi(args: argparse.Namespace) -> int:
     ui.banner()
     if not args.fat_dev and not (args.rootfs_dev and args.app):
@@ -258,19 +244,30 @@ def cmd_wifi(args: argparse.Namespace) -> int:
             "--rootfs-dev plus --app (to import firmware)."
         )
     if not args.skip_gm9 and args.fat_dev:
-        gm9 = _small_file(downloads.WIFI_GM9, args)
+        gm9 = downloads.bundled(downloads.WIFI_GM9)
+        if getattr(args, "image_dir", None):
+            candidate = Path(args.image_dir).expanduser().resolve() / downloads.WIFI_GM9
+            if candidate.exists():
+                gm9 = candidate
         ui.header("Staging the GodMode9 WiFi script")
         wifi.stage_gm9(args.fat_dev, gm9, dry_run=args.dry_run)
         ui.ok(f"Copied wifi_fw.gm9 to {args.fat_dev}:gm9/scripts/")
     if args.rootfs_dev and args.app:
-        extractor = _small_file(downloads.WIFI_EXTRACTOR, args)
+        extractor = downloads.bundled(downloads.WIFI_EXTRACTOR)
+        if getattr(args, "image_dir", None):
+            candidate = Path(args.image_dir).expanduser().resolve() / downloads.WIFI_EXTRACTOR
+            if candidate.exists():
+                extractor = candidate
         ui.header("Importing WiFi firmware")
-        wifi.extract_and_install(
+        info = wifi.extract_and_install(
             args.rootfs_dev,
             Path(args.app).expanduser(),
             extractor,
             dry_run=args.dry_run,
         )
+        if info.get("kind") == "NWM .code":
+            ui.detail("NWM pool", info.get("layout", "?"))
+            ui.detail("Main firmware", f"{info.get('main_type')} ({info.get('main_size')} bytes)")
         ui.ok("WiFi firmware installed")
     return 0
 

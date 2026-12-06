@@ -184,10 +184,12 @@ pm3ds install --image-dir ./images --no-download
 rootfs.tar.gz       required
 sd_files.tar.gz     required
 boot.firm           optional in the directory; otherwise downloaded from Luma3DS
-wifi_fw.gm9         required for WiFi staging
-extract_wifi.py     required for WiFi import
 modules.tar         optional (only with --modules)
 ```
+
+`wifi_fw.gm9` ships inside this package, so it is not downloaded. The bundled
+GM9 script dumps the NWM module's decompressed `.code`; `pm3ds wifi` converts
+it to the AR6014 container locally.
 
 If the upstream host is unreachable, point the downloader at a mirror:
 
@@ -200,27 +202,32 @@ mirror for `rootfs.tar.gz` and `sd_files.tar.gz`.
 
 ---
 
-## WiFi firmware (needed to install packages on the console)
+## WiFi firmware (experimental; the shipped kernel has no driver module)
 
 Nintendo/Atheros firmware cannot legally be redistributed, so it is extracted
 from **your own** console:
 
 1. The installer already copied `gm9/scripts/wifi_fw.gm9` to the card.
 2. On the 3DS: power off, hold **START**, press power → GodMode9.
-3. `HOME` → `Scripts...` → `wifi_fw`. This dumps `wifi_fw.app`.
+3. `HOME` → `Scripts...` → `wifi_fw`. This writes `wifi_fw.code` (NWM's
+   decompressed ExeFS code) to the FAT partition.
 4. Power off, put the card in the PC.
 5. Import it:
 
 ```sh
-pm3ds wifi \
-  --fat-dev /dev/sdb1 \
-  --rootfs-dev /dev/sdb2 \
-  --app /path/to/wifi_fw.app
+pm3ds wifi --rootfs-dev /dev/sdb2 --app /path/to/wifi_fw.code
 ```
 
-This runs the upstream extractor and puts `fw-ar6014.bin` at
-`/usr/lib/firmware/ath6k/AR6014/hw1.0/fw-ar6014.bin` on the ext4 partition.
-`--fat-dev` also (re)stages the GodMode9 script.
+`pm3ds` finds the NWM firmware blocks in the dump and writes the `AR6014FW`
+container to `/usr/lib/firmware/ath6k/AR6014/hw1.0/fw-ar6014.bin` on the ext4
+partition. `--fat-dev /dev/sdb1` also (re)stages the GodMode9 script.
+
+**Honest limitation:** the published `sd_files.tar.gz` kernel builds `ath6kl`
+as a module (`CONFIG_ATH6KL=m`), but the published rootfs contains no matching
+`/lib/modules`. So the AR6014 driver cannot load with the stock images, and
+WiFi will not come up even with the firmware file present. `pm3ds-wifi` checks
+for the driver and says so instead of claiming success. WiFi becomes usable
+only after installing a kernel + modules build that includes `ath6kl_sdio`.
 
 ---
 

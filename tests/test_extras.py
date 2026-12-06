@@ -58,6 +58,13 @@ def test_motd_mentions_helpers() -> None:
     assert "hold Y" in extras.MOTD
 
 
+def test_wifi_wizard_reports_missing_driver_honestly() -> None:
+    assert "ath6kl_sdio" in extras.WIFI_SCRIPT
+    assert "HONEST RESULT" in extras.WIFI_SCRIPT
+    assert "wifi_fw.code" in extras.WIFI_SCRIPT
+    assert "cannot fix that" in extras.WIFI_SCRIPT
+
+
 def test_package_sets_include_essentials() -> None:
     minimal = package_list("minimal")
     assert "nano" in minimal and "curl" in minimal

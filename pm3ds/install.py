@@ -52,8 +52,12 @@ WIFI (needed before installing more packages on the console)
   2. Choose GodMode9 -> HOME -> Scripts... -> wifi_fw.
   3. Power off, put the card back in the PC.
   4. From this project run:
-       pm3ds wifi --fat-dev <FAT device> --rootfs-dev <ext4 device> --app <wifi_fw.app>
+       pm3ds wifi --rootfs-dev <ext4 device> --app <wifi_fw.code>
   Then on the console run: pm3ds-wifi
+  Note: the upstream kernel image ships ath6kl as an optional module that is
+  not part of rootfs.tar.gz. Without matching modules the AR6014 driver never
+  loads, so firmware import alone cannot bring WiFi up. pm3ds-wifi reports
+  this honestly instead of pretending the network is configured.
 
 DESKTOP
   Right-click the desktop (or press the Menu tray button) for Terminal, mc,
@@ -375,13 +379,15 @@ def _install_wifi(opts: Options, rootfs_device: str, images: downloads.Images) -
     if not opts.wifi_app:
         return
     step(8, 8, "Importing the WiFi firmware")
-    wifi.extract_and_install(
+    info = wifi.extract_and_install(
         rootfs_device,
         Path(opts.wifi_app).expanduser(),
         images.wifi_extractor,
         dry_run=opts.dry_run,
     )
     if not opts.dry_run:
+        if info.get("main_type"):
+            detail("NWM firmware", f"{info['main_type']} ({info.get('main_size')} bytes)")
         ok("WiFi firmware installed")
 
 
@@ -467,7 +473,7 @@ def run_install(args: object) -> int:
     info("  • Log in as root, then run: pm3ds-status")
     info("  • Start the desktop with: startx")
     if not opts.wifi_app:
-        info("  • Add WiFi firmware later with: pm3ds wifi --app <wifi_fw.app>")
+        info("  • Add WiFi firmware later with: pm3ds wifi --app <wifi_fw.code>")
     info("")
     if opts.dry_run:
         warn("This was a dry run; nothing was written to the card.")

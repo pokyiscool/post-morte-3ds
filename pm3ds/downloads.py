@@ -33,6 +33,18 @@ LUMA3DS_URL = (
 
 ALL_FILES = (ROOTFS, SD_FILES, MODULES, WIFI_GM9, WIFI_EXTRACTOR)
 
+# Small helper scripts ship with the installer instead of being downloaded:
+# the upstream site only publishes rootfs.tar.gz and sd_files.tar.gz.
+DATA_DIR = Path(__file__).with_name("data")
+
+
+def bundled(name: str) -> Path:
+    """Return a helper script that ships inside the package (or a cache path)."""
+    packaged = DATA_DIR / name
+    if packaged.exists():
+        return packaged
+    return cache_dir() / name
+
 
 @dataclass
 class Images:
@@ -150,11 +162,9 @@ def resolve_images(
     need_gm9: bool = False,
     need_extractor: bool = False,
 ) -> Images:
+    # need_gm9 / need_extractor are accepted for backwards compatibility, but
+    # those helpers now ship with the package rather than on the mirror.
     required = [ROOTFS, SD_FILES]
-    if need_gm9:
-        required.append(WIFI_GM9)
-    if need_extractor:
-        required.append(WIFI_EXTRACTOR)
     wanted = required + ([MODULES] if need_modules else [])
 
     if image_dir:
@@ -175,12 +185,14 @@ def resolve_images(
                     f"Place Luma3DS's boot.firm there or drop --no-download."
                 )
             luma = ensure_luma(dry_run=dry_run)
+        gm9 = base / WIFI_GM9
+        extractor = base / WIFI_EXTRACTOR
         return Images(
             rootfs=base / ROOTFS,
             sd_files=base / SD_FILES,
             modules=base / MODULES,
-            wifi_gm9=base / WIFI_GM9,
-            wifi_extractor=base / WIFI_EXTRACTOR,
+            wifi_gm9=gm9 if gm9.exists() else bundled(WIFI_GM9),
+            wifi_extractor=extractor if extractor.exists() else bundled(WIFI_EXTRACTOR),
             luma=luma,
         )
 
@@ -215,11 +227,15 @@ def resolve_images(
     else:
         boot = ensure_luma(force=force, dry_run=dry_run)
 
+    helper_gm9 = paths.get(WIFI_GM9, bundled(WIFI_GM9))
+    helper_extractor = paths.get(WIFI_EXTRACTOR, bundled(WIFI_EXTRACTOR))
     return Images(
         rootfs=paths[ROOTFS],
         sd_files=paths[SD_FILES],
         modules=paths[MODULES],
-        wifi_gm9=paths[WIFI_GM9],
-        wifi_extractor=paths[WIFI_EXTRACTOR],
+        wifi_gm9=helper_gm9 if helper_gm9.exists() else bundled(WIFI_GM9),
+        wifi_extractor=(
+            helper_extractor if helper_extractor.exists() else bundled(WIFI_EXTRACTOR)
+        ),
         luma=boot,
     )

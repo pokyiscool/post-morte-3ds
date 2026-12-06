@@ -267,14 +267,19 @@ IFACE=$(iw dev 2>/dev/null | awk '$1 == "Interface" { print $2; exit }')
 if [ -z "${IFACE:-}" ]; then
     echo 'No WiFi interface found.'
     echo
-    echo 'The 3DS uses an Atheros AR6014. Its firmware has to be imported from'
-    echo 'your own console with the GodMode9 wifi_fw script; upstream does not'
-    echo 'ship the firmware. Without it the kernel cannot create a wlan interface.'
-    echo
-    echo 'From a Linux PC:'
-    echo '  1. Boot the 3DS with START held -> GodMode9 -> HOME -> Scripts -> wifi_fw'
-    echo '  2. Put the card back in the PC and run:'
-    echo '       pm3ds wifi --fat-dev /dev/sdX1 --rootfs-dev /dev/sdX2 --app wifi_fw.app'
+    if [ ! -d /sys/module/ath6kl_sdio ] && ! modprobe -n ath6kl_sdio >/dev/null 2>&1; then
+        echo 'HONEST RESULT: this kernel has no AR6014 driver available.'
+        echo 'ath6kl_sdio is not built in and the upstream rootfs image does not'
+        echo 'ship matching kernel modules. Firmware import alone cannot fix that.'
+        echo 'WiFi will not work until a kernel/modules build with ath6kl_sdio is'
+        echo 'installed on the card.'
+        echo
+    fi
+    echo 'The 3DS uses an Atheros AR6014 with no usable firmware in ROM.'
+    echo 'Nintendo firmware must be imported from your own console:'
+    echo '  1. Boot with START held -> GodMode9 -> HOME -> Scripts -> wifi_fw'
+    echo '  2. Put the card back in a PC and run:'
+    echo '       pm3ds wifi --rootfs-dev /dev/sdX2 --app wifi_fw.code'
     exit 1
 fi
 

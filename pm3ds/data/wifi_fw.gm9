@@ -1,0 +1,25 @@
+# post-morte-3ds: copy the Wi-Fi firmware source off YOUR console
+#
+# Copy this file to sd:/gm9/scripts/ and run it from GodMode9:
+#   HOME menu -> Scripts... -> wifi_fw
+#
+# It reads the NWM system module (title 00040130-00002d02) from SysNAND and
+# writes its decompressed ARM11 .code to 0:/wifi_fw.code on the SD card.
+# NAND is only READ. The AR6014 Xtensa firmware is Nintendo code, so it is
+# never bundled with this project: keep the dump on your own card.
+#
+# Afterwards, on a PC:
+#   pm3ds wifi --rootfs-dev /dev/sdX2 --app wifi_fw.code
+# Or copy wifi_fw.code into the Linux rootfs and run:
+#   pm3ds-wifi --import /path/to/wifi_fw.code
+
+set ERRORMSG "post-morte-3ds: stopped (NWM not found, unreadable,\nor cancelled). NAND was not changed."
+set SUCCESSMSG "post-morte-3ds: wrote 0:/wifi_fw.code\nKeep it private (Nintendo code)."
+
+# NWM normal mode; the same title id on Old and New 3DS. SysNAND only (1:).
+find 1:/title/00040130/00002d02/content/*.app NWMAPP
+ask "post-morte-3ds Wi-Fi firmware\n \nRead (NAND, read only):\n$[NWMAPP]\n \nWrite (SD card):\n0:/wifi_fw.code\n \nContinue?"
+
+rm -o -s 0:/wifi_fw.code
+# extrcode: NCCH -> ExeFS .code, decrypted and decompressed by GodMode9
+extrcode $[NWMAPP] 0:/wifi_fw.code
