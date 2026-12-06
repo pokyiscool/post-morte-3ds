@@ -31,7 +31,13 @@ def mounted(device: str, *, dry_run: bool = False) -> Iterator[Path]:
 
 
 def extract_sd_files(tarball: Path, mountpoint: Path, *, dry_run: bool = False) -> None:
-    run_sudo(["tar", "-xzf", str(tarball), "-C", str(mountpoint)], dry_run=dry_run)
+    # FAT32 cannot store UNIX ownership. Without --no-same-owner tar tries to
+    # chown every entry to the archive's uid/gid and exits non-zero even though
+    # the files were extracted, which used to abort the install.
+    run_sudo(
+        ["tar", "-xzf", str(tarball), "--no-same-owner", "-C", str(mountpoint)],
+        dry_run=dry_run,
+    )
 
 
 def extract_rootfs(tarball: Path, mountpoint: Path, *, dry_run: bool = False) -> None:
