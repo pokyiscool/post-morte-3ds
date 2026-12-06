@@ -6,12 +6,19 @@ just tar archives, though: this module resolves the dependency closure from the
 official ``armv6l`` repository and unpacks it straight into the mounted rootfs.
 That is what lets the desktop profile work out of the box, with no qemu and no
 network access on the 3DS itself.
+
+Xbps bookkeeping is recreated too: each package's ``props.plist`` becomes its
+pkgdb entry, ``files.plist`` is copied to ``/var/db/xbps``, and alternatives
+(``/usr/bin/lua`` and friends) get their symlinks created. That keeps a future
+``xbps-install``/``xbps-remove`` on the console consistent.
 """
 
 from __future__ import annotations
 
 import hashlib
+import os
 import plistlib
+import posixpath
 import re
 import shutil
 from datetime import datetime, timezone
@@ -29,6 +36,9 @@ REPO_CACHE = "xbps"
 # Dependency strings such as ``libsharpyuv-1.6.0_3`` are exact-version
 # dependencies; strip the trailing version to get the package name.
 _EXACT_NAME = re.compile(r"^(.+)-\d[\w.]*_\d+$")
+
+# ``.xbps`` archives carry these two metadata members next to the payload.
+_META_MEMBERS = ("./props.plist", "./files.plist")
 
 
 def cache_dir() -> Path:
@@ -67,8 +77,40 @@ def _load_index(*, dry_run: bool = False) -> dict[str, dict]:
         shutil.rmtree(work, ignore_errors=True)
 
 
-def _installed(index_root: Path) -> dict[str, dict]:
-    raw = rootfs.read_file(index_root, "var/db/xbps/pkgdb-0.38.plist")
+def _read_text(mountpoint: Path, relative: str, *, use_sudo: bool) -> str:
+    if use_sudo:
+        return rootfs.read_file(mountpoint, relative)
+    try:
+        return (mountpoint / relative.lstrip("/")).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _write_text(
+    mountpoint: Path, relative: str, content: str, *, mode: int = 0o644, use_sudo: bool
+) -> None:
+    if use_sudo:
+        rootfs.write_file(mountpoint, relative, content, mode=mode)
+        return
+    target = mountpoint / relative.lstrip("/")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    os.chmod(target, mode)
+
+
+def _symlink(mountpoint: Path, target: str, relative: str, *, use_sudo: bool) -> None:
+    if use_sudo:
+        rootfs.symlink(mountpoint, target, relative)
+        return
+    link = mountpoint / relative.lstrip("/")
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    os.symlink(target, link)
+
+
+def _installed(mountpoint: Path, *, use_sudo: bool) -> dict[str, dict]:
+    raw = _read_text(mountpoint, "var/db/xbps/pkgdb-0.38.plist", use_sudo=use_sudo)
     if not raw:
         return {}
     try:
@@ -148,30 +190,183 @@ def _verify(path: Path, meta: dict) -> None:
         raise PMError(f"Checksum mismatch for {path.name}; deleted the download and stopped.")
 
 
-def _update_pkgdb(mountpoint: Path, index: dict[str, dict], names: list[str], *, dry_run: bool) -> None:
-    raw = rootfs.read_file(mountpoint, "var/db/xbps/pkgdb-0.38.plist")
+def _read_metadata(archive: Path) -> tuple[dict, bytes]:
+    """Read props.plist and files.plist from a .xbps archive.
+
+    Python's tarfile cannot read zstd archives before 3.14, so use the system
+    tar to pull just these two members into a temporary directory.
+    """
+    work = make_temp_dir("pm3ds-xbps-meta-")
+    try:
+        proc = run(
+            ["tar", "--zstd", "-xf", str(archive), "-C", str(work), *_META_MEMBERS],
+            check=False,
+            capture=True,
+        )
+        if proc.returncode != 0:
+            alt = tuple(member.lstrip("./") for member in _META_MEMBERS)
+            proc = run(
+                ["tar", "--zstd", "-xf", str(archive), "-C", str(work), *alt],
+                check=False,
+                capture=True,
+            )
+        props_path = work / "props.plist"
+        if proc.returncode != 0 or not props_path.exists():
+            raise PMError(f"{archive.name} has no readable props.plist.")
+        files_path = work / "files.plist"
+        props = plistlib.loads(props_path.read_bytes())
+        files = files_path.read_bytes() if files_path.exists() else b""
+        if not isinstance(props, dict) or not props.get("pkgname"):
+            raise PMError(f"{archive.name} has invalid package metadata.")
+        return props, files
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _install_alternatives(
+    mountpoint: Path,
+    pkgname: str,
+    groups: dict,
+    registry: dict,
+    *,
+    use_sudo: bool,
+) -> None:
+    """Mimic xbps' alternatives handling (usually only lua54 needs it)."""
+    for group, entries in groups.items():
+        current = registry.get(group)
+        if isinstance(current, list) and current:
+            continue  # another package already owns this group
+        registry[group] = [pkgname]
+        for entry in entries or []:
+            link, separator, target = str(entry).partition(":")
+            if not separator:
+                continue
+            if link.startswith("/"):
+                link_rel = link.lstrip("/")
+            else:
+                link_rel = posixpath.join(posixpath.dirname(target.lstrip("/")), link)
+            if target.startswith("/"):
+                relative = posixpath.relpath(target.lstrip("/"), posixpath.dirname(link_rel) or ".")
+            else:
+                relative = target
+            _symlink(mountpoint, relative, link_rel, use_sudo=use_sudo)
+
+
+def _update_pkgdb(
+    mountpoint: Path,
+    records: list[tuple[dict, bytes, dict]],
+    *,
+    use_sudo: bool,
+) -> None:
+    raw = _read_text(mountpoint, "var/db/xbps/pkgdb-0.38.plist", use_sudo=use_sudo)
     try:
         data = plistlib.loads(raw.encode("utf-8")) if raw else {}
     except Exception:  # noqa: BLE001
         data = {}
     if not isinstance(data, dict):
         data = {}
-    data.setdefault("_XBPS_ALTERNATIVES_", {})
+    alternatives = data.setdefault("_XBPS_ALTERNATIVES_", {})
+    if not isinstance(alternatives, dict):
+        alternatives = {}
+        data["_XBPS_ALTERNATIVES_"] = alternatives
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    for name in names:
-        entry = dict(index[name])
+    for props, files, meta in records:
+        name = str(props["pkgname"])
+        entry = dict(props)
+        entry.pop("pkgname", None)
+        entry.pop("version", None)
+        entry["repository"] = REPO_URL
         entry["install-date"] = stamp
         entry["automatic-install"] = False
-        entry["repository"] = REPO_URL
+        entry["state"] = "installed"
+        if meta.get("filename-sha256"):
+            entry["filename-sha256"] = meta["filename-sha256"]
+        if meta.get("filename-size"):
+            entry["filename-size"] = meta["filename-size"]
+        if files:
+            _write_text(
+                mountpoint,
+                f"var/db/xbps/.{name}-files.plist",
+                files.decode("utf-8"),
+                mode=0o644,
+                use_sudo=use_sudo,
+            )
+            entry["metafile-sha256"] = hashlib.sha256(files).hexdigest()
+        groups = props.get("alternatives")
+        if isinstance(groups, dict) and groups:
+            _install_alternatives(mountpoint, name, groups, alternatives, use_sudo=use_sudo)
         data[name] = entry
     payload = plistlib.dumps(data, fmt=plistlib.FMT_XML)
-    rootfs.write_file(
+    _write_text(
         mountpoint,
         "var/db/xbps/pkgdb-0.38.plist",
         payload.decode("utf-8"),
         mode=0o644,
-        dry_run=dry_run,
+        use_sudo=use_sudo,
     )
+
+
+def install_into(
+    mountpoint: Path,
+    packages: list[str],
+    *,
+    index: dict[str, dict] | None = None,
+    use_sudo: bool = True,
+) -> list[str]:
+    """Unpack ``packages`` and dependencies into an already mounted rootfs.
+
+    This is the device-independent core, which also makes it testable against
+    an extracted rootfs without root privileges.
+    """
+    if not packages:
+        return []
+    index = index if index is not None else _load_index()
+    installed = _installed(mountpoint, use_sudo=use_sudo)
+    order, missing = resolve(index, installed, packages)
+    if missing:
+        print("  Unresolved virtual dependencies (ignored): " + ", ".join(missing))
+    if not order:
+        print("  Everything requested is already installed.")
+        return []
+
+    total = sum(index[name].get("filename-size", 0) for name in order)
+    print(f"  Installing {len(order)} packages ({total / 1024 / 1024:.1f} MiB download)")
+    extract = run_sudo if use_sudo else run
+    failed: list[str] = []
+    records: list[tuple[dict, bytes, dict]] = []
+    for name in order:
+        meta = index[name]
+        pkgver = meta.get("pkgver") or name
+        archive = cache_dir() / f"{pkgver}.armv6l.xbps"
+        try:
+            _fetch(f"{REPO_URL}/{archive.name}", archive)
+            _verify(archive, meta)
+            props, files = _read_metadata(archive)
+            extract(
+                [
+                    "tar",
+                    "--zstd",
+                    "--xattrs",
+                    "--acls",
+                    "-xpf",
+                    str(archive),
+                    "-C",
+                    str(mountpoint),
+                    "--exclude=./props.plist",
+                    "--exclude=./files.plist",
+                ],
+                check=True,
+            )
+        except PMError as exc:
+            print(f"  ! {name}: {exc}")
+            failed.append(name)
+            continue
+        records.append((props, files, meta))
+        if len(records) % 10 == 0:
+            print(f"    {len(records)}/{len(order)} packages...")
+
+    _update_pkgdb(mountpoint, records, use_sudo=use_sudo)
+    return failed
 
 
 def install_packages(
@@ -190,55 +385,12 @@ def install_packages(
     del update
     if not packages:
         return []
-    if not dry_run:
-        ensure_sudo()
-
-    index = _load_index(dry_run=dry_run)
     if dry_run:
         print(f"  [dry-run] resolve {' '.join(packages)} against {REPODATA_URL}")
         return []
-
-    with rootfs.mounted(rootfs_device, dry_run=dry_run) as mountpoint:
-        installed = _installed(mountpoint)
-        order, missing = resolve(index, installed, packages)
-        if missing:
-            print("  Unresolved virtual dependencies (ignored): " + ", ".join(missing))
-        if not order:
-            print("  Everything requested is already installed.")
-            return []
-
-        total = sum(index[name].get("filename-size", 0) for name in order)
-        print(f"  Installing {len(order)} packages ({total / 1024 / 1024:.1f} MiB download)")
-        failed: list[str] = []
-        done: list[str] = []
-        for name in order:
-            meta = index[name]
-            pkgver = meta.get("pkgver") or name
-            archive = cache_dir() / f"{pkgver}.armv6l.xbps"
-            try:
-                _fetch(f"{REPO_URL}/{archive.name}", archive)
-                _verify(archive, meta)
-                run_sudo(
-                    [
-                        "tar",
-                        "--zstd",
-                        "--xattrs",
-                        "--acls",
-                        "-xpf",
-                        str(archive),
-                        "-C",
-                        str(mountpoint),
-                    ],
-                    check=True,
-                )
-            except PMError as exc:
-                print(f"  ! {name}: {exc}")
-                failed.append(name)
-                continue
-            done.append(name)
-            if len(done) % 10 == 0:
-                print(f"    {len(done)}/{len(order)} packages...")
-
-        _update_pkgdb(mountpoint, index, done, dry_run=dry_run)
-        rootfs.sync(dry_run=dry_run)
+    ensure_sudo()
+    index = _load_index()
+    with rootfs.mounted(rootfs_device) as mountpoint:
+        failed = install_into(mountpoint, packages, index=index, use_sudo=True)
+        rootfs.sync()
         return failed
