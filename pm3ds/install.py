@@ -60,12 +60,18 @@ WIFI (needed before installing more packages on the console)
   radio cannot start. pm3ds-wifi reports this honestly.
 
 DESKTOP
-  Press Start (or right-click the desktop) for Terminal, Files (mc), Editor,
-  Task manager, Calculator, Clock, Network and System menus. The top screen
-  runs in 800x240 wide mode; the X fbdev config rotates it so the desktop is
-  upright. The bundled loader runs the CPU at 804 MHz (not 268 MHz), about
-  three times faster. X still uses software rendering, so keep windows small.
-  If X fails, read /var/log/Xorg.0.log.
+  Press Start (or right-click the desktop) for the menu. It has Terminal,
+  Files (pcmanfm/mc), Run command, and submenus:
+    Internet   Dillo browser, WiFi setup, system status
+    Documents  PDF viewer, image viewer, archive manager, text editor
+    Office     spreadsheet (sc-im), calendar (calcurse), calculator, clock
+    Games      chess (xboard + GNU Chess), text adventures (Frotz)
+    System     sound check, screenshot, restart/exit/reboot/power off
+  The top screen runs in 800x240 wide mode; the X fbdev config rotates it so
+  the desktop is upright. The bundled loader runs the CPU at 804 MHz (not
+  268 MHz), about three times faster. X still uses software rendering, so
+  keep windows small and run one heavy app at a time. If X fails, read
+  /var/log/Xorg.0.log.
 
 CONTROLS (X desktop)
   Circle pad .... pointer        A .... left click     B .... right click

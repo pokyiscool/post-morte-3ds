@@ -29,6 +29,7 @@ first-boot package provisioning.
 | Top screen 800×240 wide mode, auto-rotated for X | ✅ |
 | New 3DS / 2DS XL CPU clock | ✅ 804 MHz via bundled patched loader (upstream loader drops to 268 MHz) |
 | X11 / lightweight desktops | ✅ Xorg + JWM + xterm |
+| App suite | ✅ Dillo, pcmanfm, mc, nnn, epdfview, gpicview, xarchiver, leafpad, sc-im, calcurse, galculator, xboard/GNU Chess, frotz, scrot |
 | Circle pad as mouse + A/B/Start/d-pad in X | ✅ `pm3ds-buttons` bridge |
 | Sound | ❌ no working audio driver upstream |
 | Power-off from Linux | ⚠️ kernel panics just before power-off |
@@ -431,6 +432,23 @@ The bottom screen virtual keyboard works in the console; inside X11 use the
 ```sh
 pm3ds-keyboard &
 ```
+
+#### Apps included
+
+The **Start** menu is grouped so it fits the 800×240 screen. Everything below is
+installed and works offline (except the browser, which needs WiFi):
+
+| Group | App |
+| --- | --- |
+| Desktop | JWM, xterm, `onboard`, `scrot` (screenshots to `/root`) |
+| Files | `pcmanfm` (graphical), `mc`, `nnn`, `xarchiver` |
+| Internet | `dillo` (tiny browser), WiFi setup, status |
+| Documents | `epdfview` (PDF), `gpicview` (images), `leafpad` (text) |
+| Office | `sc-im` (spreadsheet), `calcurse` (calendar), `galculator`, `xclock` |
+| Games | `xboard` + GNU Chess, `frotz` (text adventures) |
+| System | `htop`, sound check, restart/exit/reboot/power off, `dmenu_run` |
+
+Only launch one heavy GTK app at a time; 256 MB is shared with the system.
 
 Useful first commands:
 

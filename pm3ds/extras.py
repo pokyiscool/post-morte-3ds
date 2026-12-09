@@ -175,20 +175,39 @@ JWM_CONFIG = """<?xml version="1.0"?>
 
     <RootMenu onroot="3">
         <Program label="Terminal">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -xrm 'XTerm*cursorBlink: false'</Program>
+        <Program label="File manager">pcmanfm</Program>
         <Program label="Files (mc)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e mc</Program>
-        <Program label="Text editor (nano)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e nano</Program>
-        <Program label="Task manager (htop)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e htop</Program>
+        <Program label="Run command...">dmenu_run</Program>
         <Separator/>
-        <Program label="Calculator">xcalc</Program>
-        <Program label="Clock">xclock -digital -geometry 220x80+10+10</Program>
-        <Program label="On-screen keyboard">pm3ds-keyboard</Program>
-        <Separator/>
-        <Menu label="Network">
+        <Menu label="Internet">
+            <Program label="Web browser (Dillo)">dillo</Program>
             <Program label="WiFi setup">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e pm3ds-wifi</Program>
             <Program label="System status">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e sh -c 'pm3ds-status; echo; echo "Press Enter to close"; read x'</Program>
         </Menu>
+        <Menu label="Documents">
+            <Program label="PDF viewer (epdfview)">epdfview</Program>
+            <Program label="Image viewer">gpicview</Program>
+            <Program label="Archive manager">xarchiver</Program>
+            <Program label="Text editor (Leafpad)">leafpad</Program>
+            <Program label="Editor (nano)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e nano</Program>
+        </Menu>
+        <Menu label="Office">
+            <Program label="Spreadsheet (sc-im)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e sc-im</Program>
+            <Program label="Calendar (calcurse)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e calcurse</Program>
+            <Program label="Calculator">galculator</Program>
+            <Program label="Clock">xclock -digital -geometry 220x80+10+10</Program>
+        </Menu>
+        <Menu label="Games">
+            <Program label="Chess (xboard)">xboard</Program>
+            <Program label="Text adventure (Frotz)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e frotz</Program>
+        </Menu>
+        <Separator/>
+        <Program label="Task manager (htop)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e htop</Program>
+        <Program label="On-screen keyboard">pm3ds-keyboard</Program>
+        <Separator/>
         <Menu label="System">
             <Program label="Sound check">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e pm3ds-sound</Program>
+            <Program label="Screenshot">scrot '/root/shot-%Y%m%d-%H%M%S.png'</Program>
             <Restart label="Restart JWM"/>
             <Exit label="Exit to console"/>
             <Program label="Reboot">reboot</Program>
@@ -199,7 +218,8 @@ JWM_CONFIG = """<?xml version="1.0"?>
     <Tray x="0" y="-1" height="34">
         <TrayButton label="Menu">root:3</TrayButton>
         <TrayButton label="Term">exec:xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0</TrayButton>
-        <TrayButton label="Files">exec:xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e mc</TrayButton>
+        <TrayButton label="Files">exec:pcmanfm</TrayButton>
+        <TrayButton label="Apps">exec:dmenu_run</TrayButton>
         <TrayButton label="Kbd">exec:pm3ds-keyboard</TrayButton>
         <TaskList maxwidth="320"/>
         <Clock format="%H:%M"/>
@@ -376,7 +396,14 @@ WIFI
 DESKTOP
   The desktop profile installs Xorg, JWM, xterm and DejaVu fonts. JWM gives a
   taskbar at the bottom of the top screen; press Start (or right-click the
-  desktop) for Terminal, Files, Editor, Calculator, Network and System menus.
+  desktop) for Terminal, file managers (pcmanfm, mc, nnn), a command runner
+  (dmenu), and submenus:
+    Internet   Dillo browser, WiFi setup, system status
+    Documents  PDF viewer (epdfview), image viewer (gpicview), archives
+               (xarchiver), text editor (leafpad/nano)
+    Office     spreadsheet (sc-im), calendar (calcurse), calculator, clock
+    Games      chess (xboard + GNU Chess), text adventures (Frotz)
+    System     sound check, screenshot (scrot), restart/exit/reboot/power off
 
   The top screen runs in 800x240 "wide mode". The installer tells the X fbdev
   driver to rotate it (Option "Rotate" "CW"), so the desktop is upright. If
