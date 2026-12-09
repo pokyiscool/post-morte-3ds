@@ -2,14 +2,14 @@
 """post-morte-3ds home launcher.
 
 A small 3DS-style icon menu that draws straight into the framebuffer, outside
-X11. The 3DS top LCD is a 240x800 portrait framebuffer (r5g6b5); the kernel
+X11. The 3DS top LCD is a 240x400 portrait framebuffer (r5g6b5); the kernel
 console rotates it 90 degrees clockwise with fbcon=rotate:1. This program uses
 the same mapping that fbcon_cw.c uses:
 
     framebuffer_x = (fb_width - 1) - logical_y
     framebuffer_y = logical_x
 
-so the logical screen is 800x240 and upright. Drawing directly avoids X11, the
+so the logical screen is 400x240 and upright. Drawing directly avoids X11, the
 fbdev shadow buffer and its software rotation, which is what makes the menu
 feel instant.
 
@@ -42,8 +42,8 @@ import sys
 import time
 import zlib
 
-LW, LH = 800, 240          # logical, upright screen
-FBW, FBH = 240, 800        # native portrait framebuffer
+LW, LH = 400, 240          # logical, upright screen (3DS top LCD in 2D)
+FBW, FBH = 240, 400        # native portrait framebuffer
 STRIDE = 480               # 240 * 2 bytes
 
 KDSETMODE = 0x4B3A
@@ -324,7 +324,7 @@ def _icon(name: str, c: Canvas, ix: int, iy: int, font: Font) -> None:
 # Menu
 # --------------------------------------------------------------------------
 
-COLS, TW, TH, GAP, GX, GY = 6, 124, 86, 8, 8, 34
+COLS, TW, TH, GAP, GX, GY = 4, 92, 60, 5, 8, 27
 
 # label, icon, action kind, argument
 TILES = [
@@ -344,6 +344,8 @@ TILES = [
 
 POWER_OPTIONS = ("REBOOT", "POWER OFF", "EXIT TO CONSOLE")
 
+ROWS = (len(TILES) + COLS - 1) // COLS
+
 
 def draw_tile(c: Canvas, font: Font, i: int, selected: bool) -> None:
     """Draw one icon tile. Movement redraws only the two changed tiles."""
@@ -355,17 +357,17 @@ def draw_tile(c: Canvas, font: Font, i: int, selected: bool) -> None:
     if selected:
         c.rect(x, y, TW, TH, 3, ACCENT)
         c.rect(x + 4, y + 4, TW - 8, TH - 8, 1, _rgb(40, 110, 130))
-    _icon(icon, c, x + (TW - 40) // 2, y + 6, font)
-    tw = font.w * 2 * len(label)
-    c.text(x + (TW - tw) // 2, y + TH - 34, label,
-           ACCENT if selected else TEXT, 2, font)
+    _icon(icon, c, x + (TW - 40) // 2, y + 2, font)
+    tw = font.w * len(label)
+    c.text(x + (TW - tw) // 2, y + TH - 16, label,
+           ACCENT if selected else TEXT, 1, font)
 
 
 def draw_bar(c: Canvas, font: Font) -> None:
-    c.fill_rect(0, 0, LW, 28, BAR)
-    c.text(8, 6, "POST-MORTE-3DS", ACCENT, 1, font)
+    c.fill_rect(0, 0, LW, 24, BAR)
+    c.text(8, 4, "POST-MORTE-3DS", ACCENT, 1, font)
     clock = time.strftime("%H:%M")
-    c.text(LW - 8 - font.w * len(clock), 6, clock, TEXT, 1, font)
+    c.text(LW - 8 - font.w * len(clock), 4, clock, TEXT, 1, font)
 
 
 def draw_menu(c: Canvas, font: Font, sel: int,
@@ -376,12 +378,12 @@ def draw_menu(c: Canvas, font: Font, sel: int,
     for i in range(len(TILES)):
         draw_tile(c, font, i, i == sel)
 
-    c.text(8, LH - 20,
-           "A OPEN   B EXIT   D-PAD MOVE   START DESKTOP   SELECT REDRAW",
+    c.text(8, LH - 18,
+           "A OPEN  B EXIT  START DESKTOP  SELECT REDRAW",
            DIM, 1, font)
 
     if power:
-        bw, bh = 320, 150
+        bw, bh = 300, 150
         bx, by = (LW - bw) // 2, (LH - bh) // 2
         c.fill_rect(bx, by, bw, bh, _rgb(18, 28, 38))
         c.rect(bx, by, bw, bh, 3, ACCENT)
@@ -651,7 +653,7 @@ def run_menu(font: Font) -> int:
                     sel += 1
                 elif key == "up" and row > 0:
                     sel -= COLS
-                elif key == "down" and row < 1:
+                elif key == "down" and row < ROWS - 1:
                     sel += COLS
                 if sel != old:
                     draw_tile(screen.canvas, font, old, False)

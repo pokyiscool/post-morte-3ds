@@ -208,16 +208,16 @@ export XKB_DEFAULT_VARIANT="{variant}"
 
 xsetroot -solid '#101820' >/dev/null 2>&1 || true
 
-# The LCD is 800x240 in wide mode (see 10-pm3ds-fbdev.conf). Keep the first
-# terminal short enough to sit above the tray.
-xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 \\
+# The LCD is 400x240 in 2D mode (see 10-pm3ds-fbdev.conf). Keep the first
+# terminal small enough to fit the top screen above the tray.
+xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 \\
       -xrm 'XTerm*cursorBlink: false' -bg black -fg white >/dev/null 2>&1 &
 
 if command -v {wm} >/dev/null 2>&1; then
     exec {wm}
 fi
 echo "Window manager '{wm}' not found; staying in xterm."
-exec xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 \\
+exec xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 \\
       -xrm 'XTerm*cursorBlink: false'
 """
 
@@ -227,39 +227,39 @@ JWM_CONFIG = """<?xml version="1.0"?>
     <Key key="F10">root:3</Key>
 
     <RootMenu onroot="3">
-        <Program label="Terminal">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -xrm 'XTerm*cursorBlink: false'</Program>
+        <Program label="Terminal">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -xrm 'XTerm*cursorBlink: false'</Program>
         <Program label="File manager">pcmanfm</Program>
-        <Program label="Files (mc)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e mc</Program>
+        <Program label="Files (mc)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e mc</Program>
         <Program label="Run command...">dmenu_run</Program>
         <Separator/>
         <Menu label="Internet">
             <Program label="Web browser (Dillo)">dillo</Program>
-            <Program label="WiFi setup">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e pm3ds-wifi</Program>
-            <Program label="System status">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e sh -c 'pm3ds-status; echo; echo "Press Enter to close"; read x'</Program>
+            <Program label="WiFi setup">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e pm3ds-wifi</Program>
+            <Program label="System status">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e sh -c 'pm3ds-status; echo; echo "Press Enter to close"; read x'</Program>
         </Menu>
         <Menu label="Documents">
             <Program label="PDF viewer (epdfview)">epdfview</Program>
             <Program label="Image viewer">gpicview</Program>
             <Program label="Archive manager">xarchiver</Program>
             <Program label="Text editor (Leafpad)">leafpad</Program>
-            <Program label="Editor (nano)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e nano</Program>
+            <Program label="Editor (nano)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e nano</Program>
         </Menu>
         <Menu label="Office">
-            <Program label="Spreadsheet (sc-im)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e sc-im</Program>
-            <Program label="Calendar (calcurse)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e calcurse</Program>
+            <Program label="Spreadsheet (sc-im)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e sc-im</Program>
+            <Program label="Calendar (calcurse)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e calcurse</Program>
             <Program label="Calculator">galculator</Program>
             <Program label="Clock">xclock -digital -geometry 220x80+10+10</Program>
         </Menu>
         <Menu label="Games">
             <Program label="Chess (xboard)">xboard</Program>
-            <Program label="Text adventure (Frotz)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e frotz</Program>
+            <Program label="Text adventure (Frotz)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e frotz</Program>
         </Menu>
         <Separator/>
-        <Program label="Task manager (htop)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e htop</Program>
+        <Program label="Task manager (htop)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e htop</Program>
         <Program label="On-screen keyboard">pm3ds-keyboard</Program>
         <Separator/>
         <Menu label="System">
-            <Program label="Sound check">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e pm3ds-sound</Program>
+            <Program label="Sound check">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e pm3ds-sound</Program>
             <Program label="Screenshot">scrot '/root/shot-%Y%m%d-%H%M%S.png'</Program>
             <Restart label="Restart JWM"/>
             <Exit label="Exit to console"/>
@@ -268,13 +268,13 @@ JWM_CONFIG = """<?xml version="1.0"?>
         </Menu>
     </RootMenu>
 
-    <Tray x="0" y="-1" height="34">
+    <Tray x="0" y="-1" height="24">
         <TrayButton label="Menu">root:3</TrayButton>
-        <TrayButton label="Term">exec:xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0</TrayButton>
+        <TrayButton label="Term">exec:xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0</TrayButton>
         <TrayButton label="Files">exec:pcmanfm</TrayButton>
         <TrayButton label="Apps">exec:dmenu_run</TrayButton>
         <TrayButton label="Kbd">exec:pm3ds-keyboard</TrayButton>
-        <TaskList maxwidth="320"/>
+        <TaskList maxwidth="160"/>
         <Clock format="%H:%M"/>
     </Tray>
 
@@ -289,7 +289,7 @@ XORG_KEYBOARD = """Section "InputClass"
 {extra}EndSection
 """
 
-XORG_FBDEV = """# The 3DS top LCD is driven as a 240x800 portrait framebuffer. The kernel
+XORG_FBDEV = """# The 3DS top LCD is driven as a 240x400 portrait framebuffer. The kernel
 # console compensates with fbcon=rotate:1; X needs the same 90-degree
 # rotation, otherwise the whole desktop appears sideways in a narrow strip.
 # The framebuffer is native 16bpp, so Depth 16 avoids a slow 24->16 pass.
@@ -468,10 +468,11 @@ DESKTOP
     Games      chess (xboard + GNU Chess), text adventures (Frotz)
     System     sound check, screenshot (scrot), restart/exit/reboot/power off
 
-  The top screen runs in 800x240 "wide mode". The installer tells the X fbdev
-  driver to rotate it (Option "Rotate" "CW"), so the desktop is upright. If
-  you ever see it sideways in a narrow strip, that config file is missing or
-  was overwritten: /etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf
+  The top screen runs at 400x240 in 2D mode. Its native framebuffer is a
+  240x400 portrait image, and the installer tells the X fbdev driver to rotate
+  it (Option "Rotate" "CW"), so the desktop is upright. If you ever see it
+  sideways in a narrow strip, that config file is missing or was overwritten:
+  /etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf
 
   The bundled bootloader runs the CPU at 804 MHz instead of 268 MHz, roughly
   tripling desktop speed. X still uses a software framebuffer, so very large

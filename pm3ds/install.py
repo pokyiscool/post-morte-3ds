@@ -76,11 +76,11 @@ DESKTOP
     Office     spreadsheet (sc-im), calendar (calcurse), calculator, clock
     Games      chess (xboard + GNU Chess), text adventures (Frotz)
     System     sound check, screenshot, restart/exit/reboot/power off
-  The top screen runs in 800x240 wide mode; the X fbdev config rotates it so
-  the desktop is upright. The bundled loader runs the CPU at 804 MHz (not
-  268 MHz), about three times faster. X still uses software rendering, so
-  keep windows small and run one heavy app at a time. If X fails, read
-  /var/log/Xorg.0.log.
+  The top screen runs at 400x240 in 2D mode; its framebuffer is 240x400
+  portrait, and the X fbdev config rotates it so the desktop is upright. The
+  bundled loader runs the CPU at 804 MHz (not 268 MHz), about three times
+  faster. X still uses software rendering, so keep windows small and run one
+  heavy app at a time. If X fails, read /var/log/Xorg.0.log.
 
 CONTROLS (X desktop)
   Circle pad .... pointer        A .... left click     B .... right click

@@ -26,7 +26,7 @@ first-boot package provisioning.
 | 128 MB RAM usable (256 MB on New) | ✅ |
 | SD card access | ✅ |
 | Virtual keyboard on the bottom screen | ✅ built into 3DS-Linux |
-| Top screen 800×240 wide mode, auto-rotated for X | ✅ |
+| Top screen 400×240 (2D), auto-rotated for X | ✅ |
 | New 3DS / 2DS XL CPU clock | ✅ 804 MHz via bundled patched loader (upstream loader drops to 268 MHz) |
 | 3DS-style home menu | ✅ `pm3ds-home`, direct framebuffer, no X |
 | X11 / lightweight desktops | ✅ Xorg + JWM + xterm |
@@ -410,19 +410,19 @@ You should get JWM with a taskbar at the bottom of the top screen. Press
 - Network (WiFi setup, status)
 - System (sound check, restart, exit, reboot, power off)
 
-The top screen runs in **800×240 wide mode**. The kernel text console rotates
-it with `fbcon=rotate:1`; the installer gives Xorg the matching
-`Option "Rotate" "CW"` in `/etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf`, so the
-desktop is upright and the logical X screen is 800×240. Keep windows small:
-Xorg uses the CPU-only `fbdev` driver, so scrolling is visibly slower than on a
-PC.
+The top screen is a **240×400 portrait framebuffer** driven as a 400×240
+upright image. The kernel text console rotates it with `fbcon=rotate:1`; the
+installer gives Xorg the matching `Option "Rotate" "CW"` in
+`/etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf`, so the desktop is upright and the
+logical X screen is 400×240. Keep windows small: Xorg uses the CPU-only
+`fbdev` driver, so scrolling is visibly slower than on a PC.
 
 The bundled loader also starts the New 3DS CPU at **804 MHz** instead of the
 268 MHz that upstream's loader falls back to, roughly tripling desktop speed.
 
 #### Home menu controls
 
-`pm3ds-home` runs before X and writes the 800×240 image straight into the
+`pm3ds-home` runs before X and writes the 400×240 image straight into the
 framebuffer. It redraws only the tile that changed, so the selection moves
 immediately:
 
@@ -464,7 +464,7 @@ pm3ds-keyboard &
 
 #### Apps included
 
-The **Start** menu is grouped so it fits the 800×240 screen. Everything below is
+The **Start** menu is grouped so it fits the 400×240 screen. Everything below is
 installed and works offline (except the browser, which needs WiFi):
 
 | Group | App |
@@ -704,7 +704,7 @@ pm3ds-provision
 
 ### The desktop is sideways, or the terminal is bigger than the screen
 
-The 3DS top LCD is a 240×800 portrait framebuffer and the kernel console
+The 3DS top LCD is a 240×400 portrait framebuffer and the kernel console
 rotates it with `fbcon=rotate:1`. Xorg needs the same rotation. Check the
 fbdev config:
 
@@ -725,12 +725,12 @@ sudo sed -i '/Driver "fbdev"/a\    Option "Rotate" "CW"' \
   /mnt/etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf
 ```
 
-The `fbdev` driver then presents an 800×240 logical screen. The default
-terminal is `xterm -fs 9 -geometry 100x12` so it fits above the JWM tray; old
+The `fbdev` driver then presents a 400×240 logical screen. The default
+terminal is `xterm -fs 9 -geometry 60x14` so it fits above the JWM tray; old
 sessions can start one with:
 
 ```sh
-xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 &
+xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 &
 ```
 
 ### The A/B/Start buttons do nothing in X

@@ -98,13 +98,25 @@ def test_home_launcher_draws_clean_tiles() -> None:
     )
     assert words.get(0x0002, 0) == 0, "framebuffer contains corrupted 0x0002 pixels"
 
+    # The real 3DS top LCD is 240x400 portrait, so the logical screen is
+    # 400x240. Everything must stay inside it.
+    assert (home.LW, home.LH) == (400, 240)
+    assert (home.FBW, home.FBH, home.STRIDE) == (240, 400, 480)
+    assert home.COLS == 4 and home.ROWS == 3
+    for i in range(len(home.TILES)):
+        row, col = divmod(i, home.COLS)
+        x = home.GX + col * (home.TW + home.GAP)
+        y = home.GY + row * (home.TH + home.GAP)
+        assert 0 <= x and x + home.TW <= home.LW
+        assert 0 <= y and y + home.TH <= home.LH
+
     def pixel(x: int, y: int) -> int:
         off = x * canvas.stride + (canvas.fbw - 1 - y) * 2
         return canvas.buf[off] | (canvas.buf[off + 1] << 8)
 
-    # 6x2 grid: tile 0 is selected, its neighbours are not.
-    assert pixel(120, 75) == home.SEL
-    assert pixel(252, 75) == home.TILE
+    # 4x3 grid: tile 0 is selected, its neighbour is not.
+    assert pixel(15, 50) == home.SEL
+    assert pixel(110, 50) == home.TILE
 
 
 def test_wifi_wizard_reports_missing_driver_honestly() -> None:
