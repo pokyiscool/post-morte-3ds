@@ -327,7 +327,7 @@ def main():
     except OSError as e:
         log("cannot open %s: %s" % (dev, e))
         return 1
-    fmt = "IIHHi"          # 32-bit struct input_event (16 bytes)
+    fmt = "<IIHHi"         # 32-bit struct input_event (16 bytes)
     size = struct.calcsize(fmt)
     while True:
         data = fd.read(size)
