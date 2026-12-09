@@ -26,17 +26,21 @@ first-boot package provisioning.
 | 128 MB RAM usable (256 MB on New) | ✅ |
 | SD card access | ✅ |
 | Virtual keyboard on the bottom screen | ✅ built into 3DS-Linux |
-| Top screen 400×240 framebuffer | ✅ |
-| X11 / lightweight desktops | ✅ Xorg + JWM + xterm + onboard |
-| Battery status, circle pad as mouse | ✅ |
+| Top screen 800×240 wide mode, auto-rotated for X | ✅ |
+| New 3DS / 2DS XL CPU clock | ✅ 804 MHz via bundled patched loader (upstream loader drops to 268 MHz) |
+| X11 / lightweight desktops | ✅ Xorg + JWM + xterm |
+| Circle pad as mouse + A/B/Start/d-pad in X | ✅ `pm3ds-buttons` bridge |
 | Sound | ❌ no working audio driver upstream |
 | Power-off from Linux | ⚠️ kernel panics just before power-off |
-| WiFi (Atheros AR6014) | ⚠️ firmware import implemented, but the published kernel ships no matching `ath6kl` modules — see [WiFi](#wifi-firmware-experimental) |
+| WiFi (Atheros AR6014) | ⚠️ matching `ath6kl_sdio` modules now ship; you still must import the console's AR6014 firmware — see [WiFi](#wifi-firmware-experimental) |
 
 The **desktop profile is the default**. It installs Xorg with the `fbdev`
 driver, **JWM** (Joe's Window Manager, about 0.4 MiB), `xterm`, DejaVu fonts,
-`onboard` (GTK on-screen keyboard), and a right-click menu with Terminal,
-`mc`, WiFi, sound, calculator and clock. `startx` launches it.
+`onboard` (GTK on-screen keyboard, toggled with **Select**), and a **Start**
+menu with Terminal, `mc`, editor, task manager, calculator, clock, network and
+system entries. The circle pad moves the pointer and `pm3ds-buttons` maps
+**A/B/X/Y/Start/d-pad** to clicks and keys, so the desktop is usable without a
+USB keyboard. `startx` launches it.
 
 Packages are installed **without qemu** by resolving the ARMv6 repository and
 unpacking the `.xbps` archives directly into the rootfs. qemu-user is still
@@ -302,11 +306,14 @@ confirmation. There is no second prompt.
 1. Validates the target and refuses the disk that backs your running system.
 2. Downloads `rootfs.tar.gz` and `sd_files.tar.gz` **before** touching the card.
 3. Repartitions the card: 1 GiB FAT32 + the rest as ext4.
-4. Writes Luma3DS `boot.firm`, the kernel/DTBs, and
-   `luma/payloads/y_firm_linux_loader.firm` to FAT32.
-5. Extracts the Void Linux root filesystem to ext4.
-6. Writes the WiFi helper, sound helper, status helper, JWM session,
-   keyboard configuration and first-boot instructions.
+4. Writes Luma3DS `boot.firm`, then overlays the **fixed** kernel, device trees
+   and 804 MHz `y_firm_linux_loader.firm` that ship inside this installer (the
+   upstream archive still contains the slow 268 MHz loader and the pre-fix
+   kernel, so the overlay is not optional).
+5. Extracts the Void Linux root filesystem to ext4, then installs the matching
+   `7.2.0` kernel modules (including `ath6kl_sdio`).
+6. Writes the WiFi helper, sound helper, status helper, JWM session, gamepad
+   bridge (`pm3ds-buttons`), keyboard configuration and first-boot images.
 7. Resolves and unpacks the ARMv6 packages directly (no qemu).
 8. Prints the login details and boot instructions.
 
@@ -380,20 +387,46 @@ Start the desktop:
 startx
 ```
 
-You should get JWM with a taskbar at the bottom of the top screen. Right-click
-the desktop, or press the **Menu** tray button, for:
+You should get JWM with a taskbar at the bottom of the top screen. Press
+**Start**, or right-click the desktop, for:
 
 - Terminal (`xterm`)
 - Midnight Commander (`mc`)
-- WiFi setup
-- Sound check
-- System status
+- Text editor (`nano`)
+- Task manager (`htop`)
 - Calculator and clock
-- Restart / Exit / Power off
+- Network (WiFi setup, status)
+- System (sound check, restart, exit, reboot, power off)
 
-The 3DS top screen is only 400×240, so keep windows small. The bottom screen
-virtual keyboard works in the console; inside X11 use the `onboard` on-screen
-keyboard:
+The top screen runs in **800×240 wide mode**. The kernel text console rotates
+it with `fbcon=rotate:1`; the installer gives Xorg the matching
+`Option "Rotate" "CW"` in `/etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf`, so the
+desktop is upright and the logical X screen is 800×240. Keep windows small:
+Xorg uses the CPU-only `fbdev` driver, so scrolling is visibly slower than on a
+PC.
+
+The bundled loader also starts the New 3DS CPU at **804 MHz** instead of the
+268 MHz that upstream's loader falls back to, roughly tripling desktop speed.
+
+#### Controls in X
+
+The circle pad already moves the pointer. The installer also runs
+`pm3ds-buttons`, which turns the physical buttons into normal X input:
+
+| Button | Action |
+| --- | --- |
+| Circle pad | Move the pointer |
+| **A** | Left click |
+| **B** | Right click |
+| **X** | Middle click |
+| **Y** | Escape |
+| **Start** | Open the JWM menu |
+| **Select** | Toggle the on-screen keyboard |
+| D-pad | Arrow keys |
+| L / R | PageUp / PageDown |
+
+The bottom screen virtual keyboard works in the console; inside X11 use the
+`onboard` on-screen keyboard (also toggled with **Select**):
 
 ```sh
 pm3ds-keyboard &
@@ -621,6 +654,77 @@ or, on the console with working WiFi:
 ```sh
 pm3ds-provision
 ```
+
+### The desktop is sideways, or the terminal is bigger than the screen
+
+The 3DS top LCD is a 240×800 portrait framebuffer and the kernel console
+rotates it with `fbcon=rotate:1`. Xorg needs the same rotation. Check the
+fbdev config:
+
+```sh
+cat /etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf
+```
+
+It must contain:
+
+```text
+Option "Rotate" "CW"
+```
+
+If it is missing, add it and restart X. On the console, with the card in a PC:
+
+```sh
+sudo sed -i '/Driver "fbdev"/a\    Option "Rotate" "CW"' \
+  /mnt/etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf
+```
+
+The `fbdev` driver then presents an 800×240 logical screen. The default
+terminal is `xterm -fs 9 -geometry 100x12` so it fits above the JWM tray; old
+sessions can start one with:
+
+```sh
+xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 &
+```
+
+### The A/B/Start buttons do nothing in X
+
+libinput rejects the 3DS `hid_buttons` device because it is a gamepad, so the
+installer runs `pm3ds-buttons`, a small daemon that reads it and issues
+`xdotool` clicks/keys. Check that it is running and that it found the device:
+
+```sh
+pgrep -af pm3ds-buttons
+cat /tmp/pm3ds-buttons.log      # should say: watching /dev/input/eventN
+```
+
+To start it by hand:
+
+```sh
+nohup /usr/local/bin/pm3ds-buttons >/tmp/pm3ds-buttons.log 2>&1 &
+```
+
+It needs the physical device, so it only works on the 3DS, not in a PC chroot.
+
+### The desktop is still slow, or the CPU looks stuck at 268 MHz
+
+Make sure the card is booting the bundled loader, not the one from the upstream
+archive. On the FAT partition:
+
+```sh
+sha256sum /mnt/3ds-fat/luma/payloads/y_firm_linux_loader.firm
+# should be f1d7173fe597192159faa57765ab70c8371915b81b68c5f35ff165f94f1cd403
+```
+
+On the console, confirm the kernel version:
+
+```sh
+uname -r        # 7.2.0
+```
+
+Upstream's loader upclocks to 804 MHz and then deliberately drops back to
+268 MHz before booting Linux; the bundled loader keeps the 804 MHz mode. If you
+reinstalled with an older copy of this project, the overlay step that writes
+the fixed loader was missing.
 
 ### Packages are missing
 

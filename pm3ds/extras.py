@@ -148,37 +148,63 @@ XINITRC_TEMPLATE = """#!/bin/sh
 # post-morte-3ds X session
 export XKB_DEFAULT_LAYOUT="{layout}"
 export XKB_DEFAULT_VARIANT="{variant}"
+
+# Bridge the physical 3DS buttons (A/B/X/Y/Start/Select/d-pad) into normal X
+# clicks and keys. libinput refuses the gamepad, so this daemon does it.
+/usr/local/bin/pm3ds-buttons >/tmp/pm3ds-buttons.log 2>&1 &
+
 xsetroot -solid '#101820' >/dev/null 2>&1 || true
-xterm -fa "DejaVu Sans Mono" -fs 10 -bg black -fg white >/dev/null 2>&1 &
+
+# The LCD is 800x240 in wide mode (see 10-pm3ds-fbdev.conf). Keep the first
+# terminal short enough to sit above the tray.
+xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 \\
+      -xrm 'XTerm*cursorBlink: false' -bg black -fg white >/dev/null 2>&1 &
+
 if command -v {wm} >/dev/null 2>&1; then
     exec {wm}
 fi
 echo "Window manager '{wm}' not found; staying in xterm."
-exec xterm -fa "DejaVu Sans Mono" -fs 11
+exec xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 \\
+      -xrm 'XTerm*cursorBlink: false'
 """
 
 JWM_CONFIG = """<?xml version="1.0"?>
 <JWM>
+    <!-- Start button (mapped to F10 by pm3ds-buttons) opens the menu -->
+    <Key key="F10">root:3</Key>
+
     <RootMenu onroot="3">
-        <Program label="Terminal">xterm -fa "DejaVu Sans Mono" -fs 11</Program>
-        <Program label="File manager (mc)">xterm -fa "DejaVu Sans Mono" -fs 11 -e mc</Program>
+        <Program label="Terminal">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -xrm 'XTerm*cursorBlink: false'</Program>
+        <Program label="Files (mc)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e mc</Program>
+        <Program label="Text editor (nano)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e nano</Program>
+        <Program label="Task manager (htop)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e htop</Program>
+        <Separator/>
+        <Program label="Calculator">xcalc</Program>
+        <Program label="Clock">xclock -digital -geometry 220x80+10+10</Program>
         <Program label="On-screen keyboard">pm3ds-keyboard</Program>
         <Separator/>
-        <Program label="WiFi setup">xterm -e pm3ds-wifi</Program>
-        <Program label="Sound check">xterm -e pm3ds-sound</Program>
-        <Program label="System status">xterm -e sh -c 'pm3ds-status; echo; echo "Press Enter to close"; read x'</Program>
-        <Program label="Calculator">xcalc</Program>
-        <Program label="Clock">xclock</Program>
-        <Separator/>
-        <Restart/>
-        <Exit/>
-        <Program label="Power off (may panic)">poweroff</Program>
+        <Menu label="Network">
+            <Program label="WiFi setup">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e pm3ds-wifi</Program>
+            <Program label="System status">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e sh -c 'pm3ds-status; echo; echo "Press Enter to close"; read x'</Program>
+        </Menu>
+        <Menu label="System">
+            <Program label="Sound check">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e pm3ds-sound</Program>
+            <Restart label="Restart JWM"/>
+            <Exit label="Exit to console"/>
+            <Program label="Reboot">reboot</Program>
+            <Program label="Power off">poweroff</Program>
+        </Menu>
     </RootMenu>
-    <Tray x="0" y="-1" height="24">
+
+    <Tray x="0" y="-1" height="34">
         <TrayButton label="Menu">root:3</TrayButton>
-        <TaskList/>
+        <TrayButton label="Term">exec:xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0</TrayButton>
+        <TrayButton label="Files">exec:xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 100x12+0+0 -e mc</TrayButton>
+        <TrayButton label="Kbd">exec:pm3ds-keyboard</TrayButton>
+        <TaskList maxwidth="320"/>
         <Clock format="%H:%M"/>
     </Tray>
+
     <StartupCommand>xsetroot -solid '#101820'</StartupCommand>
 </JWM>
 """
@@ -190,12 +216,141 @@ XORG_KEYBOARD = """Section "InputClass"
 {extra}EndSection
 """
 
-XORG_FBDEV = """Section "Device"
+XORG_FBDEV = """# The 3DS top LCD is driven as a 240x800 portrait framebuffer. The kernel
+# console compensates with fbcon=rotate:1; X needs the same 90-degree
+# rotation, otherwise the whole desktop appears sideways in a narrow strip.
+# The framebuffer is native 16bpp, so Depth 16 avoids a slow 24->16 pass.
+Section "Device"
     Identifier "3DS framebuffer"
     Driver "fbdev"
     Option "fbdev" "/dev/fb0"
+    Option "Rotate" "CW"
+EndSection
+
+Section "Screen"
+    Identifier "3DS screen"
+    Device "3DS framebuffer"
+    DefaultDepth 16
 EndSection
 """
+
+# The 3DS buttons appear as the "hid_buttons" joystick, which libinput throws
+# away, so A/B/Start do nothing in X. This daemon reads that raw device and
+# turns the buttons into xdotool clicks/keys. Keep it dependency-free (python3
+# and xdotool are already in the desktop package set).
+BUTTONS_SCRIPT = r'''#!/usr/bin/env python3
+"""post-morte-3ds gamepad bridge.
+
+A/B/X/Y/Start/Select/d-pad are exposed as the "hid_buttons" joystick, which
+libinput refuses to use in X. This daemon reads that raw event device and turns
+the buttons into normal mouse clicks and key presses via xdotool. The circle
+pad already moves the X pointer by itself, so together you get pointer + click
+navigation on the top screen.
+
+A ......... left click        B ......... right click
+X ......... middle click      Y ......... Escape
+Start ..... open menu (F10)   Select .... toggle on-screen keyboard
+D-pad ..... arrow keys        L/R ....... PageUp / PageDown
+"""
+import os, struct, subprocess, sys, time
+
+# Linux input-event-codes.h
+BTN_A, BTN_B, BTN_X, BTN_Y = 0x130, 0x131, 0x133, 0x134
+BTN_TL, BTN_TR = 0x136, 0x137
+BTN_SELECT, BTN_START = 0x13a, 0x13b
+KEY_UP, KEY_LEFT, KEY_RIGHT, KEY_DOWN = 103, 105, 106, 108
+
+CLICKS = {BTN_A: "1", BTN_B: "3", BTN_X: "2"}
+KEYS = {
+    BTN_Y: "Escape",
+    BTN_START: "F10",
+    BTN_TL: "Page_Up",
+    BTN_TR: "Page_Down",
+    KEY_UP: "Up",
+    KEY_DOWN: "Down",
+    KEY_LEFT: "Left",
+    KEY_RIGHT: "Right",
+}
+
+def log(msg):
+    try:
+        print(msg, flush=True)
+    except Exception:
+        pass
+
+def xdotool(*args):
+    try:
+        subprocess.Popen(["xdotool", *args],
+                         stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    except Exception as e:
+        log("xdotool failed: %s" % e)
+
+def find_event_device():
+    try:
+        with open("/proc/bus/input/devices") as f:
+            blocks = f.read().split("\n\n")
+    except OSError as e:
+        log("cannot read /proc/bus/input/devices: %s" % e)
+        return None
+    for b in blocks:
+        if "hid_buttons" in b:
+            for line in b.splitlines():
+                if line.startswith("H: Handlers="):
+                    for tok in line.split("=", 1)[1].split():
+                        if tok.startswith("event"):
+                            return "/dev/input/" + tok
+    return None
+
+def toggle_keyboard():
+    try:
+        running = subprocess.run(["pgrep", "-f", "onboard|matchbox-keyboard|xvkbd"],
+                                 stdout=subprocess.DEVNULL).returncode == 0
+    except Exception:
+        running = False
+    if running:
+        subprocess.Popen(["pkill", "-f", "onboard|matchbox-keyboard|xvkbd"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        subprocess.Popen(["pm3ds-keyboard"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def main():
+    dev = os.environ.get("PM3DS_BUTTONS_DEV") or find_event_device()
+    if not dev:
+        log("hid_buttons device not found; nothing to do")
+        return 1
+    log("watching %s" % dev)
+    last = 0.0
+    try:
+        fd = open(dev, "rb", buffering=0)
+    except OSError as e:
+        log("cannot open %s: %s" % (dev, e))
+        return 1
+    fmt = "IIHHi"          # 32-bit struct input_event (16 bytes)
+    size = struct.calcsize(fmt)
+    while True:
+        data = fd.read(size)
+        if not data or len(data) < size:
+            continue
+        _, _, etype, code, value = struct.unpack(fmt, data)
+        if etype != 1 or value == 0:   # EV_KEY press/repeat only
+            continue
+        now = time.time()
+        if now - last < 0.04:
+            continue
+        last = now
+        if code in CLICKS:
+            xdotool("click", CLICKS[code])
+        elif code == BTN_SELECT:
+            toggle_keyboard()
+        elif code in KEYS:
+            xdotool("key", KEYS[code])
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
+'''
 
 WELCOME = """POST-MORTE-3DS
 ==============
@@ -220,11 +375,25 @@ WIFI
 
 DESKTOP
   The desktop profile installs Xorg, JWM, xterm and DejaVu fonts. JWM gives a
-  taskbar at the bottom of the top screen; right-click the desktop (or use the
-  Menu button) for Terminal, WiFi, Sound, Calculator and Clock.
+  taskbar at the bottom of the top screen; press Start (or right-click the
+  desktop) for Terminal, Files, Editor, Calculator, Network and System menus.
 
-  After a failed start, read /var/log/Xorg.0.log. The 3DS top screen is only
-  400x240, so keep windows small and use the on-screen keyboard from the menu.
+  The top screen runs in 800x240 "wide mode". The installer tells the X fbdev
+  driver to rotate it (Option "Rotate" "CW"), so the desktop is upright. If
+  you ever see it sideways in a narrow strip, that config file is missing or
+  was overwritten: /etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf
+
+  The bundled bootloader runs the CPU at 804 MHz instead of 268 MHz, roughly
+  tripling desktop speed. X still uses a software framebuffer, so very large
+  full-screen redraws remain slow; keep windows small. After a failed start,
+  read /var/log/Xorg.0.log.
+
+CONTROLS (X desktop)
+  Circle pad .... move the pointer
+  A ............. left click         B ............. right click
+  X ............. middle click       Y ............. Escape
+  Start ......... open the menu      Select ........ on-screen keyboard
+  D-pad ......... arrow keys         L / R ......... PageUp / PageDown
 
 USB / PACKAGES
   Mount the ext4 partition from a Linux PC and use qemu-user + chroot, or on
@@ -617,6 +786,13 @@ def _write_desktop(mountpoint: Path, opts: ExtrasOptions, *, dry_run: bool) -> N
         mountpoint,
         "usr/local/bin/pm3ds-keyboard",
         f'#!/bin/sh\nexec /{KEYBOARD_DIR}/start-pm3ds-keyboard.sh "$@"\n',
+        mode=0o755,
+        dry_run=dry_run,
+    )
+    rootfs.write_file(
+        mountpoint,
+        "usr/local/bin/pm3ds-buttons",
+        BUTTONS_SCRIPT,
         mode=0o755,
         dry_run=dry_run,
     )

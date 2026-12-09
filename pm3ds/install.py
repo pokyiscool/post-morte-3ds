@@ -54,15 +54,24 @@ WIFI (needed before installing more packages on the console)
   4. From this project run:
        pm3ds wifi --rootfs-dev <ext4 device> --app <wifi_fw.code>
   Then on the console run: pm3ds-wifi
-  Note: the upstream kernel image ships ath6kl as an optional module that is
-  not part of rootfs.tar.gz. Without matching modules the AR6014 driver never
-  loads, so firmware import alone cannot bring WiFi up. pm3ds-wifi reports
-  this honestly instead of pretending the network is configured.
+  Note: this installer now ships matching 7.2.0 modules, including
+  ath6kl_sdio, so the AR6014 driver can load. You still must supply the
+  console-specific AR6014 firmware dumped by the GM9 script; without it the
+  radio cannot start. pm3ds-wifi reports this honestly.
 
 DESKTOP
-  Right-click the desktop (or press the Menu tray button) for Terminal, mc,
-  WiFi, Sound, Calculator and Clock. The top screen is 400x240, so keep windows
-  small. If X fails, read /var/log/Xorg.0.log.
+  Press Start (or right-click the desktop) for Terminal, Files (mc), Editor,
+  Task manager, Calculator, Clock, Network and System menus. The top screen
+  runs in 800x240 wide mode; the X fbdev config rotates it so the desktop is
+  upright. The bundled loader runs the CPU at 804 MHz (not 268 MHz), about
+  three times faster. X still uses software rendering, so keep windows small.
+  If X fails, read /var/log/Xorg.0.log.
+
+CONTROLS (X desktop)
+  Circle pad .... pointer        A .... left click     B .... right click
+  X ............. middle click   Y .... Escape         Start .. menu
+  Select ........ on-screen keyboard
+  D-pad ......... arrow keys     L / R .. PageUp / PageDown
 
 Project: https://3dslinux.org
 Installed by post-morte-3ds {version} on {timestamp}
@@ -318,6 +327,22 @@ def _install_fat(
     step(4, 8, "Writing the FAT32 partition (Luma3DS, loader, kernel)")
     with rootfs.mounted(fat_device, dry_run=dry_run) as mountpoint:
         rootfs.extract_sd_files(images.sd_files, mountpoint, dry_run=dry_run)
+        # Overlay the fixed kernel / device trees / 804 MHz loader over the
+        # copies inside sd_files.tar.gz (which ship the old 268 MHz loader and
+        # the pre-DMA-fix kernel).
+        overlaid: list[str] = []
+        for name, relative in downloads.BOOT_ASSETS:
+            source = downloads.BOOT_DIR / name
+            if source.exists() or dry_run:
+                rootfs.install_file(mountpoint, relative, source, dry_run=dry_run)
+                overlaid.append(name)
+        if overlaid:
+            info("Installed fixed boot files: " + ", ".join(overlaid))
+        else:
+            warn(
+                "Bundled boot files are missing; the card will use the upstream "
+                "kernel/loader (slower, may fail on New 3DS)."
+            )
         if images.luma.exists() or dry_run:
             rootfs.install_file(mountpoint, "boot.firm", images.luma, dry_run=dry_run)
         else:
@@ -358,6 +383,12 @@ def _install_rootfs(
         if opts.modules and (images.modules.exists() or dry_run):
             step(6, 8, "Installing the optional module overlay")
             rootfs.extract_modules(images.modules, mountpoint, dry_run=dry_run)
+        # rootfs.tar.gz ships no modules at all, and the kernel now has a
+        # version (7.2.0) that must match them exactly. Install the bundled
+        # matching set last so it wins over any stale overlay above.
+        if downloads.FIXED_MODULES.exists() or dry_run:
+            step(6, 8, "Installing the matching 7.2.0 kernel modules")
+            rootfs.extract_modules(downloads.FIXED_MODULES, mountpoint, dry_run=dry_run)
         if opts.extras:
             step(7, 8, "Adding post-morte-3ds extras")
             extras_opts = extras.ExtrasOptions(

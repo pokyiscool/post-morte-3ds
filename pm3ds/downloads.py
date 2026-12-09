@@ -37,6 +37,20 @@ ALL_FILES = (ROOTFS, SD_FILES, MODULES, WIFI_GM9, WIFI_EXTRACTOR)
 # the upstream site only publishes rootfs.tar.gz and sd_files.tar.gz.
 DATA_DIR = Path(__file__).with_name("data")
 
+# Fixed boot artifacts that ship with the installer. The upstream sd_files
+# archive still contains the old kernel, whose loader downclocked the New 3DS
+# to 268 MHz, and the old loader. Overlaying these keeps a fresh install on the
+# known-good 7.2.0 kernel (uncached DMA bounce buffers + KTR clock fix) and the
+# 804 MHz loader.
+BOOT_DIR = DATA_DIR / "boot"
+BOOT_ASSETS = (
+    ("zImage", "linux/zImage"),
+    ("nintendo3ds_ctr.dtb", "linux/nintendo3ds_ctr.dtb"),
+    ("nintendo3ds_ktr.dtb", "linux/nintendo3ds_ktr.dtb"),
+    ("y_firm_linux_loader.firm", "luma/payloads/y_firm_linux_loader.firm"),
+)
+FIXED_MODULES = DATA_DIR / "modules-7.2.0.tar.gz"
+
 
 def bundled(name: str) -> Path:
     """Return a helper script that ships inside the package (or a cache path)."""
