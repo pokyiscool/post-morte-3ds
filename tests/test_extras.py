@@ -55,7 +55,56 @@ def test_download_urls_include_github_fallback() -> None:
 def test_motd_mentions_helpers() -> None:
     assert "pm3ds-status" in extras.MOTD
     assert "pm3ds-provision" in extras.MOTD
+    assert "pm3ds-home" in extras.MOTD
     assert "hold Y" in extras.MOTD
+
+
+def test_home_launcher_is_wired_into_the_installer() -> None:
+    assert "POST-MORTE-3DS" in extras.HOME_LAUNCHER
+    assert "/usr/local/bin/pm3ds-xapp" in extras.HOME_LAUNCHER
+    assert "hid_buttons" in extras.HOME_LAUNCHER
+    assert "pm3ds-buttons" in extras.XAPP_SCRIPT
+    assert "jwm" in extras.XAPP_SCRIPT
+    assert "pm3ds-home" in extras.BASH_PROFILE_BLOCK
+    assert "PM3DS_NO_HOME" in extras.BASH_PROFILE_BLOCK
+    assert "--autologin root" in extras.GETTY_CONF
+    assert 'tty' in extras.GETTY_CONF and "tty1" in extras.GETTY_CONF
+
+
+def test_home_launcher_draws_clean_tiles() -> None:
+    """Regression: a bad rect() argument order once scribbled 0x0002."""
+    import collections
+    import importlib.machinery
+    import importlib.util
+
+    data = extras.DATA_DIR / "pm3ds-home"
+    loader = importlib.machinery.SourceFileLoader("pm3ds_home_test", str(data))
+    spec = importlib.util.spec_from_loader("pm3ds_home_test", loader)
+    assert spec is not None
+    home = importlib.util.module_from_spec(spec)
+    loader.exec_module(home)
+
+    try:
+        font_path = home.find_font()
+    except SystemExit:
+        pytest.skip("no Linux console font installed")
+    font = home.Font(font_path)
+    canvas = home.Canvas()
+    home.draw_menu(canvas, font, 0)
+
+    words = collections.Counter(
+        canvas.buf[i] | (canvas.buf[i + 1] << 8)
+        for i in range(0, len(canvas.buf), 2)
+    )
+    assert words.get(0x0002, 0) == 0, "framebuffer contains corrupted 0x0002 pixels"
+
+    def pixel(x: int, y: int) -> int:
+        off = x * canvas.stride + (canvas.fbw - 1 - y) * 2
+        return canvas.buf[off] | (canvas.buf[off + 1] << 8)
+
+    # 6x2 grid: tile 0 is selected, its neighbours are not.
+    assert pixel(120, 75) == home.SEL
+    assert pixel(252, 75) == home.TILE
 
 
 def test_wifi_wizard_reports_missing_driver_honestly() -> None:

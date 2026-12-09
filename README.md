@@ -28,6 +28,7 @@ first-boot package provisioning.
 | Virtual keyboard on the bottom screen | ✅ built into 3DS-Linux |
 | Top screen 800×240 wide mode, auto-rotated for X | ✅ |
 | New 3DS / 2DS XL CPU clock | ✅ 804 MHz via bundled patched loader (upstream loader drops to 268 MHz) |
+| 3DS-style home menu | ✅ `pm3ds-home`, direct framebuffer, no X |
 | X11 / lightweight desktops | ✅ Xorg + JWM + xterm |
 | App suite | ✅ Dillo, pcmanfm, mc, nnn, epdfview, gpicview, xarchiver, leafpad, sc-im, calcurse, galculator, xboard/GNU Chess, frotz, scrot |
 | Circle pad as mouse + A/B/Start/d-pad in X | ✅ `pm3ds-buttons` bridge |
@@ -35,13 +36,20 @@ first-boot package provisioning.
 | Power-off from Linux | ⚠️ kernel panics just before power-off |
 | WiFi (Atheros AR6014) | ⚠️ matching `ath6kl_sdio` modules now ship; you still must import the console's AR6014 firmware — see [WiFi](#wifi-firmware-experimental) |
 
-The **desktop profile is the default**. It installs Xorg with the `fbdev`
-driver, **JWM** (Joe's Window Manager, about 0.4 MiB), `xterm`, DejaVu fonts,
-`onboard` (GTK on-screen keyboard, toggled with **Select**), and a **Start**
-menu with Terminal, `mc`, editor, task manager, calculator, clock, network and
-system entries. The circle pad moves the pointer and `pm3ds-buttons` maps
-**A/B/X/Y/Start/d-pad** to clicks and keys, so the desktop is usable without a
-USB keyboard. `startx` launches it.
+The **desktop profile is the default**. After boot it opens **`pm3ds-home`**,
+a 3DS-style icon grid drawn straight into the framebuffer — no X server and no
+software rotation, so the d-pad/A interaction feels immediate. **A** opens the
+selected app, **B** returns to the shell, and **Start** opens the full desktop.
+The grid contains Terminal, Files, Dillo, PDF, Images, Archives, sc-im,
+calcurse, Chess, Frotz, Desktop and Power.
+
+The desktop itself installs Xorg with the `fbdev` driver, **JWM** (Joe's Window
+Manager, about 0.4 MiB), `xterm`, DejaVu fonts, `onboard` (GTK on-screen
+keyboard, toggled with **Select**), and a grouped **Start** menu. The circle
+pad moves the pointer and `pm3ds-buttons` maps **A/B/X/Y/Start/d-pad** to
+clicks and keys, so the desktop is usable without a USB keyboard. `startx`
+launches the desktop. To skip the menu at boot, add `export PM3DS_NO_HOME=1`
+to `/root/.bash_profile`; `pm3ds-home` always starts it manually.
 
 Packages are installed **without qemu** by resolving the ARMv6 repository and
 unpacking the `.xbps` archives directly into the rootfs. qemu-user is still
@@ -362,8 +370,10 @@ start the Y payload. With it, the card is self-contained.
 3. Power the 3DS **off completely**.
 4. **Hold Y**, then press the power button. Keep holding Y until the
    **FIRM Linux Loader** appears.
-5. Wait for the kernel messages to finish and the login prompt to appear.
-6. Log in:
+5. Wait for the kernel messages to finish. The console auto-logs in as `root`
+   and opens the **home menu**. Move with the d-pad, open with **A**, and press
+   **B** to reach a shell.
+6. `tty2`–`tty6` still show a password prompt:
    - username: `root`
    - password: the one you chose in Step 4 (or `a` if you kept the default)
 
@@ -374,7 +384,8 @@ If the 3DS home menu boots instead of Linux, see
 
 ## Step 7 — First boot inside Linux
 
-Check that everything the installer wrote is present and working:
+The console auto-logs in and opens the home menu. Press **B** to reach a shell
+and check that everything the installer wrote is present:
 
 ```sh
 pm3ds-status       # hostname, uptime, memory, battery, network interfaces
@@ -382,7 +393,7 @@ pm3ds-sound        # probes audio and honestly reports the upstream limitation
 pm3ds-wifi         # WiFi wizard (see the limitation below)
 ```
 
-Start the desktop:
+Start the desktop with the **DESKTOP** tile, the **Start** button, or:
 
 ```sh
 startx
@@ -408,6 +419,24 @@ PC.
 
 The bundled loader also starts the New 3DS CPU at **804 MHz** instead of the
 268 MHz that upstream's loader falls back to, roughly tripling desktop speed.
+
+#### Home menu controls
+
+`pm3ds-home` runs before X and writes the 800×240 image straight into the
+framebuffer. It redraws only the tile that changed, so the selection moves
+immediately:
+
+| Button | Action |
+| --- | --- |
+| D-pad | Move between icons |
+| **A** | Open the selected app |
+| **B** / **Y** | Leave the menu for a shell |
+| **Start** | Open the full JWM desktop |
+| **Select** | Redraw the menu (and update the clock) |
+
+The **POWER** tile offers reboot, power-off and exit to the shell. Apps such as
+`sc-im`, `calcurse` and `frotz` run in the text console; the others start X for
+that one app and return to the menu when the app or JWM exits.
 
 #### Controls in X
 

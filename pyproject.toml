@@ -26,7 +26,7 @@ pm3ds = "pm3ds.cli:main"
 packages = ["pm3ds"]
 
 [tool.setuptools.package-data]
-pm3ds = ["data/*"]
+pm3ds = ["data/*", "data/boot/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

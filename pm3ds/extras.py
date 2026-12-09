@@ -11,6 +11,8 @@ from .util import PMError, have, run
 
 SHARE = "usr/local/share/post-morte-3ds"
 KEYBOARD_DIR = f"{SHARE}/keyboard"
+DATA_DIR = Path(__file__).with_name("data")
+HOME_LAUNCHER = (DATA_DIR / "pm3ds-home").read_text(encoding="utf-8")
 
 MOTD = r"""
  ___  ___  ___  _____   __  __  ___  ___ _____ ___
@@ -23,6 +25,7 @@ MOTD = r"""
   pm3ds-status     show system, battery, network
   pm3ds-wifi       connect to WiFi
   pm3ds-sound      probe/unmute audio (upstream has no driver)
+  pm3ds-home       3DS-style direct-framebuffer app menu
   startx           JWM desktop + xterm
   pm3ds-keyboard   X11 on-screen keyboard
   pm3ds-provision  retry the starter package set (needs WiFi)
@@ -39,6 +42,56 @@ alias la='ls -A'
 alias x='startx'
 alias kb='pm3ds-keyboard &'
 # <<< post-morte-3ds <<<
+"""
+
+# Login shell startup. The 3DS has no keyboard attached to tty1, so after
+# login show the direct-framebuffer home menu instead of a bare prompt.
+# B (or Ctrl-C) drops to a shell, and `pm3ds-home` shows the menu again.
+BASH_PROFILE_BLOCK = r"""
+# >>> post-morte-3ds >>>
+[ -f /root/.bashrc ] && . /root/.bashrc
+
+if [ -z "$PM3DS_HOME_SHOWN" ] && [ -z "$PM3DS_NO_HOME" ] \
+   && [ -t 0 ] && [ -c /dev/fb0 ] \
+   && [ "$(tty 2>/dev/null)" = "/dev/tty1" ] \
+   && command -v pm3ds-home >/dev/null 2>&1; then
+    export PM3DS_HOME_SHOWN=1
+    pm3ds-home
+fi
+# <<< post-morte-3ds <<<
+"""
+
+# Boot straight into the home menu: auto-login root on the console VT. Other
+# VTs (tty2-tty6) still ask for the root password. The console is a handheld
+# game system, so the alternative is typing the password with a d-pad every
+# boot. Set PM3DS_NO_HOME=1 in /root/.bash_profile to skip the menu and land in
+# a shell instead.
+GETTY_CONF = """# post-morte-3ds: auto-login on tty1 so the console opens pm3ds-home.
+# tty2-tty6 keep the normal password prompt (root / a).
+if [ -x /sbin/agetty -o -x /bin/agetty ]; then
+    if [ "${tty}" = "tty1" ]; then
+        GETTY_ARGS="--noclear --autologin root"
+    fi
+fi
+
+BAUD_RATE=38400
+TERM_NAME=linux
+"""
+
+# Run a single X client from the home menu. startx executes this as the X
+# session, so the physical buttons keep working and the app gets a window
+# manager, tray and titlebar.
+XAPP_SCRIPT = """#!/bin/sh
+# post-morte-3ds: open one application on top of the X desktop.
+# JWM stays the session process, so its "Exit to console" ends X cleanly and
+# returns to the framebuffer home menu instead of leaving an orphan window.
+/usr/local/bin/pm3ds-buttons >/tmp/pm3ds-buttons.log 2>&1 &
+xsetroot -solid '#101820' >/dev/null 2>&1 || true
+if command -v jwm >/dev/null 2>&1; then
+    "$@" >/tmp/pm3ds-app.log 2>&1 &
+    exec jwm
+fi
+exec "$@"
 """
 
 # matchbox-keyboard layout: every key uses the documented <default>/<shifted>
@@ -379,12 +432,22 @@ This card boots 3DS-Linux (Void Linux, ARMv6) instead of the stock 3DS OS.
 
 BOOTING
   Power the console off. Hold Y, then press power. Keep holding Y until the
-  Linux loader appears. Log in as root (password: {password}).
+  Linux loader appears. The console auto-logs in as root and opens the home
+  menu; other VTs (tty2-tty6) still use root / {password}.
+
+HOME MENU
+  The console auto-logs in as root and starts pm3ds-home, a 3DS-style icon grid
+  drawn straight into the framebuffer (no X, no software rotation), so it
+  responds immediately. Move with the d-pad, A opens the selected app, B
+  returns to the shell. Start opens the full JWM desktop. To skip the menu at
+  boot, add `export PM3DS_NO_HOME=1` to /root/.bash_profile; run `pm3ds-home`
+  at any prompt to show it again. tty2-tty6 keep the normal password login.
 
 FIRST STEPS
   pm3ds-status       system + battery + network summary
   pm3ds-wifi         connect to a WiFi network
   pm3ds-sound        check audio (upstream has no working driver)
+  pm3ds-home         3DS-style direct-framebuffer app menu
   startx             start JWM and a terminal
   pm3ds-keyboard     X11 on-screen keyboard
   xbps-install -Syu  update the whole system
@@ -760,6 +823,10 @@ def _write_identity_files(mountpoint: Path, opts: ExtrasOptions, *, dry_run: boo
     if "# >>> post-morte-3ds >>>" not in bashrc:
         combined = (bashrc.rstrip("\n") + "\n" if bashrc else "") + BASHRC_BLOCK
         rootfs.write_file(mountpoint, "root/.bashrc", combined.lstrip("\n"), dry_run=dry_run)
+    profile = rootfs.read_file(mountpoint, "root/.bash_profile", dry_run=dry_run)
+    if "# >>> post-morte-3ds >>>" not in profile:
+        combined = (profile.rstrip("\n") + "\n" if profile else "") + BASH_PROFILE_BLOCK
+        rootfs.write_file(mountpoint, "root/.bash_profile", combined.lstrip("\n"), dry_run=dry_run)
 
 
 def _write_helper_scripts(mountpoint: Path, opts: ExtrasOptions, *, dry_run: bool) -> None:
@@ -770,6 +837,20 @@ def _write_helper_scripts(mountpoint: Path, opts: ExtrasOptions, *, dry_run: boo
         mountpoint,
         "usr/local/bin/pm3ds-desktop",
         '#!/bin/sh\nexec startx "$@"\n',
+        mode=0o755,
+        dry_run=dry_run,
+    )
+    rootfs.write_file(
+        mountpoint,
+        "usr/local/bin/pm3ds-home",
+        HOME_LAUNCHER,
+        mode=0o755,
+        dry_run=dry_run,
+    )
+    rootfs.write_file(
+        mountpoint,
+        "usr/local/bin/pm3ds-xapp",
+        XAPP_SCRIPT,
         mode=0o755,
         dry_run=dry_run,
     )
@@ -834,3 +915,4 @@ def _write_desktop(mountpoint: Path, opts: ExtrasOptions, *, dry_run: bool) -> N
     )
     rootfs.write_file(mountpoint, "root/.xinitrc", xinitrc, mode=0o755, dry_run=dry_run)
     rootfs.write_file(mountpoint, "root/.jwmrc", JWM_CONFIG, dry_run=dry_run)
+    rootfs.write_file(mountpoint, "etc/sv/agetty-tty1/conf", GETTY_CONF, dry_run=dry_run)

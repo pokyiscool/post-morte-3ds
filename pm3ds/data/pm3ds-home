@@ -1,0 +1,735 @@
+#!/usr/bin/env python3
+"""post-morte-3ds home launcher.
+
+A small 3DS-style icon menu that draws straight into the framebuffer, outside
+X11. The 3DS top LCD is a 240x800 portrait framebuffer (r5g6b5); the kernel
+console rotates it 90 degrees clockwise with fbcon=rotate:1. This program uses
+the same mapping that fbcon_cw.c uses:
+
+    framebuffer_x = (fb_width - 1) - logical_y
+    framebuffer_y = logical_x
+
+so the logical screen is 800x240 and upright. Drawing directly avoids X11, the
+fbdev shadow buffer and its software rotation, which is what makes the menu
+feel instant.
+
+Navigation reads the `hid_buttons` gpio-keys device directly (libinput rejects
+it as a gamepad). A launches, B quits, the d-pad moves, Start opens the JWM
+desktop and Select redraws.
+
+Run it from the console:
+
+    pm3ds-home
+
+On a PC you can render a PNG preview (no framebuffer needed):
+
+    pm3ds-home --snapshot menu.png --sel 2
+"""
+
+from __future__ import annotations
+
+import fcntl
+import glob
+import gzip
+import mmap
+import os
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+LW, LH = 800, 240          # logical, upright screen
+FBW, FBH = 240, 800        # native portrait framebuffer
+STRIDE = 480               # 240 * 2 bytes
+
+KDSETMODE = 0x4B3A
+KD_TEXT = 0
+KD_GRAPHICS = 1
+
+XAPP = "/usr/local/bin/pm3ds-xapp"
+
+
+def _rgb(r: int, g: int, b: int) -> int:
+    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+
+
+BG = _rgb(10, 16, 22)
+BAR = _rgb(22, 34, 46)
+TILE = _rgb(30, 46, 60)
+SEL = _rgb(18, 64, 80)
+ACCENT = _rgb(70, 225, 205)
+TEXT = _rgb(235, 242, 248)
+DIM = _rgb(140, 160, 175)
+RED = _rgb(235, 90, 90)
+YELLOW = _rgb(240, 200, 80)
+ORANGE = _rgb(240, 150, 70)
+GREEN = _rgb(120, 220, 120)
+BLUE = _rgb(100, 170, 240)
+WHITE = _rgb(240, 240, 240)
+DARK = _rgb(6, 10, 14)
+MAGENTA = _rgb(220, 120, 200)
+CYAN = _rgb(90, 210, 235)
+
+
+# --------------------------------------------------------------------------
+# Font (Linux console PSF1/PSF2)
+# --------------------------------------------------------------------------
+
+class Font:
+    def __init__(self, path: str):
+        raw = open(path, "rb").read()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        self.path = path
+        self.glyphs: dict[int, list[int]] = {}
+        if raw[:2] == b"\x36\x04":                       # PSF1
+            mode, charsize = raw[2], raw[3]
+            count = 512 if mode & 1 else 256
+            self.w, self.h = 8, charsize
+            off = 4
+            bpr = 1
+            glyphs = [raw[off + i * charsize: off + (i + 1) * charsize]
+                      for i in range(count)]
+        elif raw[:4] == b"\x72\xb5\x4a\x86":             # PSF2
+            (_ver, headersize, _flags, count, bytesperglyph,
+             height, width) = struct.unpack("<IIIIIII", raw[4:32])
+            self.w, self.h = width, height
+            bpr = (width + 7) // 8
+            off = headersize
+            charsize = bytesperglyph
+            glyphs = [raw[off + i * charsize: off + (i + 1) * charsize]
+                      for i in range(count)]
+        else:
+            raise SystemExit(f"{path}: not a PSF console font")
+        for idx, g in enumerate(glyphs):
+            if idx > 0xFF:
+                break
+            cols = [0] * self.w
+            for r in range(self.h):
+                for c in range(self.w):
+                    if g[r * bpr + (c >> 3)] & (0x80 >> (c & 7)):
+                        cols[c] |= 1 << r
+            self.glyphs[idx] = cols
+
+    def glyph(self, ch: str) -> list[int]:
+        return self.glyphs.get(ord(ch)) or self.glyphs.get(32) or [0] * self.w
+
+
+def find_font(explicit: str | None = None) -> str:
+    if explicit:
+        return explicit
+    patterns = [
+        "/usr/share/kbd/consolefonts/cp850-8x16*.gz",
+        "/usr/share/kbd/consolefonts/*8x16*.gz",
+        "/usr/share/kbd/consolefonts/*.psf*.gz",
+        "/mnt/pm3ds-root/usr/share/kbd/consolefonts/cp850-8x16*.gz",
+        "/mnt/pm3ds-root/usr/share/kbd/consolefonts/*8x16*.gz",
+        "/mnt/pm3ds-root/usr/share/kbd/consolefonts/*.psf*.gz",
+    ]
+    for pattern in patterns:
+        found = sorted(glob.glob(pattern))
+        if found:
+            return found[0]
+    raise SystemExit("No console font found (install the 'kbd' package).")
+
+
+# --------------------------------------------------------------------------
+# Canvas: writes in native framebuffer layout using the fbcon CW mapping
+# --------------------------------------------------------------------------
+
+class Canvas:
+    def __init__(self, buf=None, fbw: int = FBW, fbh: int = FBH, stride: int = STRIDE):
+        self.fbw, self.fbh, self.stride = fbw, fbh, stride
+        self.buf = buf if buf is not None else bytearray(stride * fbh)
+
+    def fill(self, color: int) -> None:
+        pair = struct.pack("<H", color)
+        self.buf[:] = pair * (len(self.buf) // 2)
+
+    def put(self, x: int, y: int, color: int) -> None:
+        if 0 <= x < LW and 0 <= y < LH:
+            off = x * self.stride + (self.fbw - 1 - y) * 2
+            self.buf[off:off + 2] = struct.pack("<H", color)
+
+    def fill_rect(self, x: int, y: int, w: int, h: int, color: int) -> None:
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(LW, x + w), min(LH, y + h)
+        if x1 <= x0 or y1 <= y0:
+            return
+        run = struct.pack("<H", color) * (y1 - y0)
+        base = (self.fbw - y1) * 2
+        n = len(run)
+        for xx in range(x0, x1):
+            off = xx * self.stride + base
+            self.buf[off:off + n] = run
+
+    def rect(self, x: int, y: int, w: int, h: int, t: int, color: int) -> None:
+        self.fill_rect(x, y, w, t, color)
+        self.fill_rect(x, y + h - t, w, t, color)
+        self.fill_rect(x, y, t, h, color)
+        self.fill_rect(x + w - t, y, t, h, color)
+
+    def hline(self, x0: int, x1: int, y: int, color: int, t: int = 1) -> None:
+        if x1 < x0:
+            x0, x1 = x1, x0
+        self.fill_rect(x0, y, x1 - x0 + 1, t, color)
+
+    def vline(self, x: int, y0: int, length: int, color: int, t: int = 1) -> None:
+        self.fill_rect(x, y0, t, length, color)
+
+    def line(self, x0: int, y0: int, x1: int, y1: int, color: int, t: int = 2) -> None:
+        dx, dy = abs(x1 - x0), -abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx + dy
+        while True:
+            self.fill_rect(x0, y0, t, t, color)
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x0 += sx
+            if e2 <= dx:
+                err += dx
+                y0 += sy
+
+    def circle(self, cx: int, cy: int, r: int, color: int, t: int = 2) -> None:
+        x, y, d = r, 0, 1 - r
+        while x >= y:
+            for px, py in ((x, y), (y, x), (-y, x), (-x, y),
+                           (-x, -y), (-y, -x), (y, -x), (x, -y)):
+                self.fill_rect(cx + px, cy + py, t, t, color)
+            y += 1
+            if d < 0:
+                d += 2 * y + 1
+            else:
+                x -= 1
+                d += 2 * (y - x) + 1
+
+    def fill_circle(self, cx: int, cy: int, r: int, color: int) -> None:
+        for dy in range(-r, r + 1):
+            dx = int((r * r - dy * dy) ** 0.5)
+            self.fill_rect(cx - dx, cy + dy, 2 * dx + 1, 1, color)
+
+    def text(self, x: int, y: int, s: str, color: int, scale: int, font: Font) -> None:
+        cx = x
+        for ch in s:
+            cols = font.glyph(ch)
+            for c, col in enumerate(cols):
+                if not col:
+                    continue
+                r = 0
+                while r < font.h:
+                    if col & (1 << r):
+                        r2 = r + 1
+                        while r2 < font.h and (col & (1 << r2)):
+                            r2 += 1
+                        self.fill_rect(cx + c * scale, y + r * scale,
+                                       scale, (r2 - r) * scale, color)
+                        r = r2
+                    else:
+                        r += 1
+            cx += font.w * scale
+
+
+# --------------------------------------------------------------------------
+# Icons
+# --------------------------------------------------------------------------
+
+def _icon(name: str, c: Canvas, ix: int, iy: int, font: Font) -> None:
+    S = 40
+    cx, cy = ix + S // 2, iy + S // 2
+
+    if name == "term":
+        c.fill_rect(ix + 2, iy + 5, S - 4, S - 10, DARK)
+        c.rect(ix + 2, iy + 5, S - 4, S - 10, 2, ACCENT)
+        c.text(ix + 8, iy + 11, ">_", GREEN, 1, font)
+
+    elif name == "files":
+        c.fill_rect(ix + 5, iy + 8, 15, 6, YELLOW)
+        c.fill_rect(ix + 4, iy + 12, S - 8, 22, YELLOW)
+        c.rect(ix + 4, iy + 12, S - 8, 22, 1, _rgb(150, 110, 40))
+
+    elif name == "web":
+        c.circle(cx, cy, 15, BLUE, 2)
+        c.hline(cx - 15, cx + 15, cy, BLUE)
+        c.vline(cx, cy - 15, 31, BLUE)
+        c.circle(cx, cy, 8, BLUE, 1)
+
+    elif name == "pdf":
+        c.fill_rect(ix + 9, iy + 5, 23, 31, WHITE)
+        c.fill_rect(ix + 26, iy + 5, 6, 6, BG)
+        c.text(ix + 9, iy + 18, "PDF", RED, 1, font)
+
+    elif name == "images":
+        c.rect(ix + 4, iy + 7, S - 7, 27, 2, WHITE)
+        c.fill_circle(ix + 12, iy + 15, 3, YELLOW)
+        c.line(ix + 7, iy + 30, ix + 16, iy + 18, GREEN)
+        c.line(ix + 16, iy + 18, ix + 24, iy + 30, GREEN)
+        c.line(ix + 16, iy + 25, ix + 28, iy + 13, GREEN)
+        c.line(ix + 28, iy + 13, ix + 34, iy + 30, GREEN)
+
+    elif name == "archive":
+        c.fill_rect(ix + 4, iy + 11, S - 8, 21, ORANGE)
+        c.fill_rect(ix + 2, iy + 6, S - 4, 6, ORANGE)
+        c.vline(ix + 20, iy + 6, 26, WHITE, 2)
+        c.fill_rect(ix + 17, iy + 17, 7, 6, DARK)
+
+    elif name == "sheet":
+        c.rect(ix + 4, iy + 7, S - 8, 26, 2, GREEN)
+        c.vline(ix + 14, iy + 7, 26, GREEN)
+        c.vline(ix + 25, iy + 7, 26, GREEN)
+        c.hline(ix + 4, ix + 35, iy + 16, GREEN)
+        c.hline(ix + 4, ix + 35, iy + 25, GREEN)
+
+    elif name == "cal":
+        c.fill_rect(ix + 5, iy + 8, 30, 26, WHITE)
+        c.fill_rect(ix + 5, iy + 8, 30, 7, RED)
+        for r in range(2):
+            for col in range(4):
+                c.fill_rect(ix + 9 + col * 7, iy + 19 + r * 7, 3, 3, DARK)
+
+    elif name == "chess":
+        c.fill_circle(cx, iy + 11, 5, WHITE)
+        c.fill_rect(cx - 3, iy + 15, 6, 9, WHITE)
+        c.fill_rect(cx - 6, iy + 15, 12, 3, WHITE)
+        c.fill_rect(cx - 10, iy + 26, 20, 4, WHITE)
+
+    elif name == "game":
+        c.fill_rect(ix + 3, iy + 14, S - 6, 15, MAGENTA)
+        c.fill_rect(ix + 9, iy + 19, 10, 3, DARK)
+        c.fill_rect(ix + 12, iy + 16, 3, 9, DARK)
+        c.fill_circle(ix + 26, iy + 19, 2, DARK)
+        c.fill_circle(ix + 30, iy + 23, 2, DARK)
+
+    elif name == "desktop":
+        c.rect(ix + 4, iy + 7, S - 8, 22, 2, CYAN)
+        c.fill_rect(ix + 8, iy + 11, S - 16, 14, DARK)
+        c.text(ix + 11, iy + 12, ">_", CYAN, 1, font)
+        c.fill_rect(cx - 3, iy + 29, 6, 3, CYAN)
+        c.fill_rect(cx - 9, iy + 32, 18, 2, CYAN)
+
+    elif name == "power":
+        c.circle(cx, cy, 13, RED, 2)
+        c.fill_rect(cx - 4, iy + 4, 8, 5, BG)
+        c.fill_rect(cx - 2, iy + 5, 4, 15, RED)
+
+
+# --------------------------------------------------------------------------
+# Menu
+# --------------------------------------------------------------------------
+
+COLS, TW, TH, GAP, GX, GY = 6, 124, 86, 8, 8, 34
+
+# label, icon, action kind, argument
+TILES = [
+    ("TERM",    "term",    "x",       ["xterm", "-fa", "DejaVu Sans Mono", "-fs", "9"]),
+    ("FILES",   "files",   "x",       ["pcmanfm"]),
+    ("WEB",     "web",     "x",       ["dillo"]),
+    ("PDF",     "pdf",     "x",       ["epdfview"]),
+    ("IMAGES",  "images",  "x",       ["gpicview"]),
+    ("ARCHIVE", "archive", "x",       ["xarchiver"]),
+    ("SHEET",   "sheet",   "tui",     ["sc-im"]),
+    ("CAL",     "cal",     "tui",     ["calcurse"]),
+    ("CHESS",   "chess",   "x",       ["xboard"]),
+    ("GAME",    "game",    "tui",     ["frotz"]),
+    ("DESKTOP", "desktop", "desktop", None),
+    ("POWER",   "power",   "power",   None),
+]
+
+POWER_OPTIONS = ("REBOOT", "POWER OFF", "EXIT TO CONSOLE")
+
+
+def draw_tile(c: Canvas, font: Font, i: int, selected: bool) -> None:
+    """Draw one icon tile. Movement redraws only the two changed tiles."""
+    label, icon, _kind, _arg = TILES[i]
+    row, col = divmod(i, COLS)
+    x = GX + col * (TW + GAP)
+    y = GY + row * (TH + GAP)
+    c.fill_rect(x, y, TW, TH, SEL if selected else TILE)
+    if selected:
+        c.rect(x, y, TW, TH, 3, ACCENT)
+        c.rect(x + 4, y + 4, TW - 8, TH - 8, 1, _rgb(40, 110, 130))
+    _icon(icon, c, x + (TW - 40) // 2, y + 6, font)
+    tw = font.w * 2 * len(label)
+    c.text(x + (TW - tw) // 2, y + TH - 34, label,
+           ACCENT if selected else TEXT, 2, font)
+
+
+def draw_bar(c: Canvas, font: Font) -> None:
+    c.fill_rect(0, 0, LW, 28, BAR)
+    c.text(8, 6, "POST-MORTE-3DS", ACCENT, 1, font)
+    clock = time.strftime("%H:%M")
+    c.text(LW - 8 - font.w * len(clock), 6, clock, TEXT, 1, font)
+
+
+def draw_menu(c: Canvas, font: Font, sel: int,
+              power: bool = False, power_sel: int = 0) -> None:
+    c.fill(BG)
+    draw_bar(c, font)
+
+    for i in range(len(TILES)):
+        draw_tile(c, font, i, i == sel)
+
+    c.text(8, LH - 20,
+           "A OPEN   B EXIT   D-PAD MOVE   START DESKTOP   SELECT REDRAW",
+           DIM, 1, font)
+
+    if power:
+        bw, bh = 320, 150
+        bx, by = (LW - bw) // 2, (LH - bh) // 2
+        c.fill_rect(bx, by, bw, bh, _rgb(18, 28, 38))
+        c.rect(bx, by, bw, bh, 3, ACCENT)
+        c.text(bx + 12, by + 10, "POWER", ACCENT, 2, font)
+        for i, opt in enumerate(POWER_OPTIONS):
+            y = by + 58 + i * 28
+            if i == power_sel:
+                c.fill_rect(bx + 10, y - 4, bw - 20, 24, SEL)
+                c.rect(bx + 10, y - 4, bw - 20, 24, 1, ACCENT)
+                c.text(bx + 18, y, opt, ACCENT, 1, font)
+            else:
+                c.text(bx + 18, y, opt, TEXT, 1, font)
+
+
+# --------------------------------------------------------------------------
+# Input
+# --------------------------------------------------------------------------
+
+KEYS = {
+    103: "up", 105: "left", 106: "right", 108: "down",
+    304: "a", 305: "b", 307: "x", 308: "y",
+    314: "select", 315: "start", 310: "l", 311: "r",
+}
+
+_INPUT = struct.Struct("<IIHHi")
+
+
+class Buttons:
+    def __init__(self) -> None:
+        self.fd: int | None = None
+        self.path: str | None = None
+        self.missing_warned = False
+        self.open()
+
+    def open(self) -> None:
+        if self.fd is not None:
+            return
+        path = self._find()
+        if not path:
+            self.path = None
+            if not self.missing_warned:
+                print("pm3ds-home: hid_buttons device not found; keyboard only.",
+                      file=sys.stderr)
+                self.missing_warned = True
+            return
+        try:
+            self.fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            self.path = path
+        except OSError as exc:
+            print(f"pm3ds-home: cannot open {path}: {exc}", file=sys.stderr)
+            self.fd = None
+
+    def close(self) -> None:
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+
+    @staticmethod
+    def _find() -> str | None:
+        try:
+            text = open("/proc/bus/input/devices", encoding="utf-8",
+                        errors="replace").read()
+        except OSError:
+            return None
+        for block in text.split("\n\n"):
+            if "hid_buttons" not in block:
+                continue
+            match = re.search(r"Handlers=.*\b(event\d+)\b", block)
+            if match:
+                return "/dev/input/" + match.group(1)
+        return None
+
+    def read(self, timeout: float = 1.0) -> str | None:
+        if self.fd is None:
+            self.open()
+            if self.fd is None:
+                time.sleep(timeout)
+                return None
+        ready, _w, _x = select.select([self.fd], [], [], timeout)
+        if not ready:
+            return None
+        try:
+            data = os.read(self.fd, _INPUT.size)
+        except OSError:
+            return None
+        if len(data) != _INPUT.size:
+            return None
+        _sec, _usec, typ, code, value = _INPUT.unpack(data)
+        if typ == 1 and value == 1:
+            return KEYS.get(code)
+        return None
+
+
+# --------------------------------------------------------------------------
+# Framebuffer / console helpers
+# --------------------------------------------------------------------------
+
+def _sysfs(rel: str, default: str) -> str:
+    try:
+        return open("/sys/class/graphics/fb0/" + rel).read().strip()
+    except OSError:
+        return default
+
+
+def _set_console(mode: int) -> None:
+    try:
+        fd = os.open("/dev/tty0", os.O_RDWR)
+        try:
+            fcntl.ioctl(fd, KDSETMODE, mode)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def _unblank() -> None:
+    try:
+        fd = os.open("/sys/class/graphics/fb0/blank", os.O_WRONLY)
+        try:
+            os.write(fd, b"0")
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+class Screen:
+    def __init__(self) -> None:
+        size = _sysfs("virtual_size", f"{FBW},{FBH}")
+        stride = int(_sysfs("stride", str(STRIDE)))
+        bpp = int(_sysfs("bits_per_pixel", "16"))
+        try:
+            fbw, fbh = (int(v) for v in size.split(","))
+        except ValueError:
+            fbw, fbh = FBW, FBH
+        if bpp != 16:
+            raise SystemExit(f"pm3ds-home: framebuffer is {bpp} bpp, need 16")
+        self.fbw, self.fbh, self.stride = fbw, fbh, stride
+        self.fd = os.open("/dev/fb0", os.O_RDWR)
+        self.mm = mmap.mmap(self.fd, stride * fbh,
+                            mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+        self.canvas = Canvas(self.mm, fbw, fbh, stride)
+
+    def close(self) -> None:
+        try:
+            self.mm.close()
+        finally:
+            os.close(self.fd)
+
+
+# --------------------------------------------------------------------------
+# Actions
+# --------------------------------------------------------------------------
+
+def _run(buttons: Buttons, screen: Screen, argv: list[str]) -> None:
+    buttons.close()
+    _set_console(KD_TEXT)
+    try:
+        subprocess.call(argv)
+    finally:
+        _unblank()
+        _set_console(KD_GRAPHICS)
+        buttons.open()
+
+
+def run_x(buttons: Buttons, screen: Screen, argv: list[str]) -> None:
+    _run(buttons, screen, ["startx", XAPP, *argv])
+
+
+def run_desktop(buttons: Buttons, screen: Screen) -> None:
+    _run(buttons, screen, ["startx"])
+
+
+def run_tui(buttons: Buttons, screen: Screen, argv: list[str]) -> None:
+    _run(buttons, screen, argv)
+
+
+# --------------------------------------------------------------------------
+# Snapshot (for development on a PC)
+# --------------------------------------------------------------------------
+
+def _png(path: str, c: Canvas) -> None:
+    rows = bytearray()
+    for y in range(LH):
+        rows.append(0)
+        for x in range(LW):
+            off = x * c.stride + (c.fbw - 1 - y) * 2
+            v = c.buf[off] | (c.buf[off + 1] << 8)
+            rows.append((((v >> 11) & 0x1F) * 255) // 31)
+            rows.append((((v >> 5) & 0x3F) * 255) // 63)
+            rows.append(((v & 0x1F) * 255) // 31)
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+
+    with open(path, "wb") as handle:
+        handle.write(b"\x89PNG\r\n\x1a\n")
+        handle.write(chunk(b"IHDR", struct.pack(">IIBBBBB", LW, LH, 8, 2, 0, 0, 0)))
+        handle.write(chunk(b"IDAT", zlib.compress(bytes(rows), 9)))
+        handle.write(chunk(b"IEND", b""))
+
+
+# --------------------------------------------------------------------------
+# Main loop
+# --------------------------------------------------------------------------
+
+def run_menu(font: Font) -> int:
+    buttons = Buttons()
+    if buttons.fd is None:
+        print("pm3ds-home: no hid_buttons device; start it from the 3DS console.",
+              file=sys.stderr)
+        return 1
+    screen = Screen()
+    sel = 0
+    power = False
+    power_sel = 0
+    last_minute = -1
+
+    def redraw() -> None:
+        draw_menu(screen.canvas, font, sel, power, power_sel)
+
+    try:
+        _unblank()
+        _set_console(KD_GRAPHICS)
+        redraw()
+        while True:
+            key = buttons.read(1.0)
+            if key is None:
+                minute = time.localtime().tm_min
+                if minute != last_minute:
+                    last_minute = minute
+                    draw_bar(screen.canvas, font)
+                continue
+            last_minute = time.localtime().tm_min
+
+            if power:
+                if key == "up":
+                    power_sel = (power_sel - 1) % len(POWER_OPTIONS)
+                elif key == "down":
+                    power_sel = (power_sel + 1) % len(POWER_OPTIONS)
+                elif key == "b":
+                    power = False
+                elif key == "a":
+                    choice = POWER_OPTIONS[power_sel]
+                    power = False
+                    if choice == "REBOOT":
+                        _set_console(KD_TEXT)
+                        subprocess.call(["reboot"])
+                    elif choice == "POWER OFF":
+                        _set_console(KD_TEXT)
+                        subprocess.call(["poweroff"])
+                    else:
+                        return 0
+                redraw()
+                continue
+
+            if key in ("left", "right", "up", "down"):
+                old = sel
+                row, col = divmod(sel, COLS)
+                if key == "left" and col > 0:
+                    sel -= 1
+                elif key == "right" and col < COLS - 1:
+                    sel += 1
+                elif key == "up" and row > 0:
+                    sel -= COLS
+                elif key == "down" and row < 1:
+                    sel += COLS
+                if sel != old:
+                    draw_tile(screen.canvas, font, old, False)
+                    draw_tile(screen.canvas, font, sel, True)
+            elif key == "a":
+                _label, _icon, kind, arg = TILES[sel]
+                if kind == "x":
+                    run_x(buttons, screen, arg or [])
+                    redraw()
+                elif kind == "tui":
+                    run_tui(buttons, screen, arg or [])
+                    redraw()
+                elif kind == "desktop":
+                    run_desktop(buttons, screen)
+                    redraw()
+                else:
+                    power = True
+                    power_sel = 0
+                    redraw()
+            elif key in ("b", "y"):
+                return 0
+            elif key == "start":
+                run_desktop(buttons, screen)
+                redraw()
+            elif key == "select":
+                redraw()
+    finally:
+        try:
+            screen.canvas.fill(_rgb(0, 0, 0))
+        except Exception:
+            pass
+        _set_console(KD_TEXT)
+        buttons.close()
+        screen.close()
+
+
+def main(argv: list[str]) -> int:
+    snap = None
+    sel = 0
+    font_path = None
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--snapshot" and i + 1 < len(argv):
+            snap = argv[i + 1]
+            i += 2
+        elif a == "--sel" and i + 1 < len(argv):
+            sel = int(argv[i + 1])
+            i += 2
+        elif a == "--font" and i + 1 < len(argv):
+            font_path = argv[i + 1]
+            i += 2
+        elif a in ("-h", "--help"):
+            print(__doc__)
+            return 0
+        else:
+            print(f"pm3ds-home: unknown argument {a!r}", file=sys.stderr)
+            return 2
+
+    font = Font(find_font(font_path))
+
+    if snap:
+        canvas = Canvas()
+        draw_menu(canvas, font, sel)
+        _png(snap, canvas)
+        print(f"wrote {snap}")
+        return 0
+
+    def _stop(_signum, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    try:
+        return run_menu(font)
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

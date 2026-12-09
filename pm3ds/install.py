@@ -28,9 +28,9 @@ BOOT_README = """POST-MORTE-3DS — 3DS-Linux on your microSD
 BOOT IT
   1. Power the console off.
   2. Hold Y and press the power button. Keep holding Y.
-  3. The FIRM Linux Loader appears, then Linux boots to a login prompt.
-  4. Log in as: root
-     Password:   {password}
+  3. The FIRM Linux Loader appears, then Linux boots.
+  4. The console auto-logs in as root and opens the home menu.
+     tty2-tty6 still use: root / {password}
 
 WHAT IS INSTALLED
   Partition 1  FAT32 "3DS-SD"  Luma3DS boot.firm, payloads, /linux kernel + dtb
@@ -39,10 +39,18 @@ WHAT IS INSTALLED
   The console must already have custom firmware (Luma3DS + GodMode9) in order
   to chainload the Linux payload. The card cannot install CFW by itself.
 
+HOME MENU
+  After login the console opens pm3ds-home: a 3DS-style icon grid drawn
+  directly into the framebuffer, with no X server and no software rotation, so
+  it responds immediately. D-pad moves, A opens, B returns to the shell,
+  Start opens the full desktop. Run `pm3ds-home` again at any prompt, or set
+  PM3DS_NO_HOME=1 before login to skip it.
+
 FIRST THINGS TO RUN
   pm3ds-status       system / battery / network summary
   pm3ds-wifi         connect to WiFi
   pm3ds-sound        check audio (no working driver upstream)
+  pm3ds-home         3DS-style direct-framebuffer app menu
   startx             JWM desktop + xterm
   pm3ds-keyboard     X11 on-screen keyboard
   passwd             change your root password
@@ -60,8 +68,9 @@ WIFI (needed before installing more packages on the console)
   radio cannot start. pm3ds-wifi reports this honestly.
 
 DESKTOP
-  Press Start (or right-click the desktop) for the menu. It has Terminal,
-  Files (pcmanfm/mc), Run command, and submenus:
+  Launched from the home menu, or with `startx`. Press Start (or right-click
+  the desktop) for the menu. It has Terminal, Files (pcmanfm/mc), Run command,
+  and submenus:
     Internet   Dillo browser, WiFi setup, system status
     Documents  PDF viewer, image viewer, archive manager, text editor
     Office     spreadsheet (sc-im), calendar (calcurse), calculator, clock
