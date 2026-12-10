@@ -69,7 +69,8 @@ alias ls='ls --color=auto'
 alias ll='ls -alF'
 alias la='ls -A'
 alias x='startx'
-alias kb='pm3ds-keyboard &'
+alias kb='pm3ds-keyboard-panel --toggle'
+alias apps='pm3ds-launcher'
 # <<< post-morte-3ds <<<
 """
 
