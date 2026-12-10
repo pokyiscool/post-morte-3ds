@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Apps
+Comment=Open the application launcher
+Exec=/usr/local/bin/pm3ds-launcher
+Icon=system-run
+Terminal=false
+Categories=System;

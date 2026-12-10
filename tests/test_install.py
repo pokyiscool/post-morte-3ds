@@ -77,4 +77,4 @@ def test_non_interactive_defaults_are_usable() -> None:
     assert opts.keymap == "us"
     assert opts.password == "a"
     assert opts.install_mode == "desktop"
-    assert opts.wm == "jwm"
+    assert opts.wm == "openbox"

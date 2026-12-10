@@ -67,6 +67,10 @@ def extract_modules(tarball: Path, mountpoint: Path, *, dry_run: bool = False) -
 
 def ensure_dir(mountpoint: Path, relative: str, *, mode: int = 0o755, dry_run: bool = False) -> None:
     target = mountpoint / relative.lstrip("/")
+    if os.path.lexists(target):
+        # Already present, or a runtime symlink like /var/service whose target
+        # only exists on a live system. Do not fail in that case.
+        return
     run_sudo(["mkdir", "-p", "-m", oct(mode)[2:], str(target)], dry_run=dry_run)
 
 

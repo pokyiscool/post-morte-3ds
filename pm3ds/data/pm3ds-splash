@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Animated session splash for post-morte-3ds.
+
+Shown for ~1.5 seconds while Openbox, the panel and the wallpaper come up.
+Deliberately tiny and software-only (no GPU) so it never stalls the session.
+"""
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+ACCENT = "#3ad1c8"
+DIM = "#8fb3c9"
+
+
+class Splash(Gtk.Window):
+    def __init__(self) -> None:
+        super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        self.set_name("pm3ds-splash")
+        self.set_wmclass("pm3ds-splash", "pm3ds-splash")
+        self.set_decorated(False)
+        self.set_keep_above(True)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.set_accept_focus(False)
+        self.set_type_hint(Gdk.WindowTypeHint.SPLASH_SCREEN)
+        self.set_default_size(400, 240)
+
+        self.override_background_color(
+            Gtk.StateFlags.NORMAL, Gdk.RGBA(0.043, 0.063, 0.125, 1.0)
+        )
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_halign(Gtk.Align.CENTER)
+
+        title = Gtk.Label()
+        title.set_markup(
+            '<span size="xx-large" weight="bold" foreground="%s">POST-MORTE-3DS</span>' % ACCENT
+        )
+        sub = Gtk.Label()
+        sub.set_markup(
+            '<span size="small" foreground="%s">starting the desktop</span>' % DIM
+        )
+        self.bar = Gtk.ProgressBar()
+        self.bar.set_size_request(220, 6)
+        self.bar.set_margin_top(6)
+
+        box.pack_start(title, False, False, 0)
+        box.pack_start(sub, False, False, 0)
+        box.pack_start(self.bar, False, False, 0)
+        self.add(box)
+
+        GLib.timeout_add(45, self._tick)
+        GLib.timeout_add(1500, self._close)
+
+    def _tick(self) -> bool:
+        self.bar.pulse()
+        return True
+
+    def _close(self) -> bool:
+        Gtk.main_quit()
+        return False
+
+
+def main() -> None:
+    win = Splash()
+    win.show_all()
+    screen = win.get_screen()
+    win.move(0, 0)
+    win.resize(screen.get_width(), screen.get_height())
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

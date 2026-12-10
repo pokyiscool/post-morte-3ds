@@ -29,31 +29,42 @@ BOOT IT
   1. Power the console off.
   2. Hold Y and press the power button. Keep holding Y.
   3. The FIRM Linux Loader appears, then Linux boots.
-  4. The console auto-logs in as root and opens the home menu.
-     tty2-tty6 still use: root / {password}
+  4. Linux auto-logs in as the user '3ds' and starts the Openbox desktop.
+     tty2-tty6 still ask for a password; use root / {password}.
 
 WHAT IS INSTALLED
   Partition 1  FAT32 "3DS-SD"  Luma3DS boot.firm, payloads, /linux kernel + dtb
-  Partition 2  ext4  "void"    Void Linux ARMv6 + Xorg/JWM desktop
+  Partition 2  ext4  "void"    Void Linux ARMv6 + Openbox desktop
 
   The console must already have custom firmware (Luma3DS + GodMode9) in order
   to chainload the Linux payload. The card cannot install CFW by itself.
 
-HOME MENU
-  After login the console opens pm3ds-home: a 3DS-style icon grid drawn
-  directly into the framebuffer, with no X server and no software rotation, so
-  it responds immediately. D-pad moves, A opens, B returns to the shell,
-  Start opens the full desktop. Run `pm3ds-home` again at any prompt, or set
-  PM3DS_NO_HOME=1 before login to skip it.
+DESKTOP
+  Openbox with a tint2 panel, a rofi app launcher on the Start button, the feh
+  wallpaper, and xcompmgr for light fades and shadows. The panel has a launcher,
+  task list, live CPU/network text, clock and battery. Right-click the desktop
+  for a small menu with terminal, files, web and system actions.
+
+  Start ...... open the app launcher at any time (rofi)
+  Select ..... slide the on-screen keyboard + trackpad panel up or down
+  The custom panel has a full keyboard and a drag-to-move trackpad: drag inside
+  the pad to move the pointer, tap to click, and use L/M/R for mouse buttons.
+
+  The top screen runs at 400x240 in 2D mode; its framebuffer is 240x400
+  portrait, and the X fbdev config rotates it so the desktop is upright. The
+  bundled loader runs the CPU at 804 MHz (not 268 MHz), about three times
+  faster. X still uses software rendering, so keep windows small and run one
+  heavy app at a time. If X fails, read /var/log/Xorg.0.log.
 
 FIRST THINGS TO RUN
   pm3ds-status       system / battery / network summary
   pm3ds-wifi         connect to WiFi
   pm3ds-sound        check audio (no working driver upstream)
-  pm3ds-home         3DS-style direct-framebuffer app menu
-  startx             JWM desktop + xterm
-  pm3ds-keyboard     X11 on-screen keyboard
-  passwd             change your root password
+  pm3ds-launcher     open the app launcher (also the Start button)
+  pm3ds-keyboard-panel  toggle the on-screen keyboard + trackpad
+  pm3ds-home         optional framebuffer app menu
+  startx             start the desktop again from a text console
+  passwd             change the root password
 
 WIFI (needed before installing more packages on the console)
   1. Boot the 3DS with START held to open the Luma3DS chainloader.
@@ -61,31 +72,16 @@ WIFI (needed before installing more packages on the console)
   3. Power off, put the card back in the PC.
   4. From this project run:
        pm3ds wifi --rootfs-dev <ext4 device> --app <wifi_fw.code>
-  Then on the console run: pm3ds-wifi
-  Note: this installer now ships matching 7.2.0 modules, including
-  ath6kl_sdio, so the AR6014 driver can load. You still must supply the
-  console-specific AR6014 firmware dumped by the GM9 script; without it the
-  radio cannot start. pm3ds-wifi reports this honestly.
-
-DESKTOP
-  Launched from the home menu, or with `startx`. Press Start (or right-click
-  the desktop) for the menu. It has Terminal, Files (pcmanfm/mc), Run command,
-  and submenus:
-    Internet   Dillo browser, WiFi setup, system status
-    Documents  PDF viewer, image viewer, archive manager, text editor
-    Office     spreadsheet (sc-im), calendar (calcurse), calculator, clock
-    Games      chess (xboard + GNU Chess), text adventures (Frotz)
-    System     sound check, screenshot, restart/exit/reboot/power off
-  The top screen runs at 400x240 in 2D mode; its framebuffer is 240x400
-  portrait, and the X fbdev config rotates it so the desktop is upright. The
-  bundled loader runs the CPU at 804 MHz (not 268 MHz), about three times
-  faster. X still uses software rendering, so keep windows small and run one
-  heavy app at a time. If X fails, read /var/log/Xorg.0.log.
+   Then on the console run: pm3ds-wifi
+   Note: this installer now ships matching 7.2.0 modules, including
+   ath6kl_sdio, so the AR6014 driver can load. You still must supply the
+   console-specific AR6014 firmware dumped by the GM9 script; without it the
+   radio cannot start. pm3ds-wifi reports this honestly.
 
 CONTROLS (X desktop)
   Circle pad .... pointer        A .... left click     B .... right click
-  X ............. middle click   Y .... Escape         Start .. menu
-  Select ........ on-screen keyboard
+  X ............. middle click   Y .... Escape         Start .. app launcher
+  Select ........ keyboard panel
   D-pad ......... arrow keys     L / R .. PageUp / PageDown
 
 Project: https://3dslinux.org
@@ -104,7 +100,7 @@ class Options:
     keymap: str = "us"
     password: str = "a"
     install_mode: str = "desktop"
-    wm: str = "jwm"
+    wm: str = "openbox"
     packages: list[str] = field(default_factory=list)
     extras: bool = True
     modules: bool = False
@@ -190,25 +186,13 @@ def _ask_options(prompter: Prompter, args: object, node: Node) -> Options:
         ["desktop", "standard", "minimal"],
         "desktop",
         labels=[
-            "desktop  — Xorg + JWM + xterm, ready to use (recommended)",
+            "desktop  — Openbox + launcher + on-screen keyboard (recommended)",
             "standard — shell tools, git, python, editor, ssh",
             "minimal  — base system only, nothing extra",
         ],
     )
 
-    wm = getattr(args, "wm", None)
-    if mode == "desktop" and not wm:
-        wm = prompter.choice(
-            "Desktop window manager",
-            ["jwm", "twm", "icewm", "none"],
-            "jwm",
-            labels=[
-                "jwm (tiny, taskbar + menu, recommended)",
-                "twm (tiny, no taskbar)",
-                "icewm (taskbar, a little heavier)",
-                "none (xterm only)",
-            ],
-        )
+    wm = getattr(args, "wm", None) or "openbox"
 
     hostname = getattr(args, "hostname", None) or prompter.ask("Hostname", default="3ds")
     timezone = getattr(args, "timezone", None) or prompter.ask(
@@ -250,7 +234,7 @@ def _ask_options(prompter: Prompter, args: object, node: Node) -> Options:
         keymap=keymap,
         password=password,
         install_mode=mode,
-        wm=wm or "jwm",
+        wm=wm or "openbox",
         packages=packages,
         extras=not getattr(args, "no_extras", False),
         modules=getattr(args, "modules", False),
@@ -273,7 +257,7 @@ def _print_summary(opts: Options, layout: Layout, node: Node) -> None:
     detail("Rootfs", f"{layout.rootfs_bytes // MiB} MiB")
     detail("Profile", opts.install_mode)
     if opts.install_mode == "desktop":
-        detail("Desktop", f"Xorg + {opts.wm}")
+        detail("Desktop", "Xorg + Openbox + tint2 + rofi")
     detail("Hostname", opts.hostname)
     detail("Timezone", opts.timezone)
     detail("Keymap", opts.keymap)

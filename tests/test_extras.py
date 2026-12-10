@@ -17,30 +17,60 @@ def test_plain_layout_passes_through() -> None:
     assert extras._xkb("fr") == ("fr", None)
 
 
-def test_keyboard_xml_is_well_formed() -> None:
-    root = ET.fromstring(extras.KEYBOARD_XML)
-    assert root.tag == "keyboard"
-    keys = root.findall(".//key")
-    assert len(keys) >= 40
-    displays = {key.find("default").get("display") for key in keys}
-    assert "q" in displays
-    assert "Space" in displays
-    assert "Shift" in displays
-    assert "Bksp" in displays
-    assert "Enter" in displays
+def test_xinitrc_starts_the_desktop_session() -> None:
+    script = extras.XINITRC_TEMPLATE.format(layout="us", variant="")
+    assert "exec /usr/local/bin/pm3ds-session" in script
+    assert "XKB_DEFAULT_LAYOUT=\"us\"" in script
 
 
-def test_keyboard_uses_supported_matchbox_actions() -> None:
-    root = ET.fromstring(extras.KEYBOARD_XML)
-    actions = {node.get("action") for node in root.findall(".//default")}
-    assert "backspace" in actions
-    assert "return" in actions
-    assert "modifier:shift" in actions
+def test_keyboard_wrapper_toggles_the_panel() -> None:
+    assert "pm3ds-keyboard-panel" in extras.KEYBOARD_WRAPPER
+    assert "--toggle" in extras.KEYBOARD_WRAPPER
 
 
-def test_keyboard_launcher_loads_custom_layout() -> None:
-    assert "MB_KBD_CONFIG" in extras.KEYBOARD_LAUNCHER
-    assert " -f " not in extras.KEYBOARD_LAUNCHER
+def _unqualified(xml: str) -> ET.Element:
+    import re
+
+    return ET.fromstring(re.sub(r'\s+xmlns(?:\:[A-Za-z0-9]+)?="[^"]*"', "", xml))
+
+
+def test_openbox_config_is_well_formed() -> None:
+    root = _unqualified(extras.OPENBOX_RC)
+    assert root.tag == "openbox_config"
+    names = {node.get("key") for node in root.findall(".//keybind")}
+    # Start/Super open the launcher; Select/Super+K toggles the panel.
+    assert "W-d" in names
+    assert "W-k" in names
+    apps = {node.get("class") for node in root.findall(".//application")}
+    assert "pm3ds-keyboard-panel" in apps
+
+
+def test_openbox_menu_is_well_formed() -> None:
+    root = _unqualified(extras.OPENBOX_MENU)
+    assert root.tag == "openbox_menu"
+    assert root.find(".//menu[@id='root-menu']") is not None
+    labels = {item.get("label") for item in root.findall(".//item")}
+    assert "Terminal" in labels
+    assert "Power off" in labels
+
+
+def test_tint2_panel_has_launcher_and_status() -> None:
+    assert "panel_items = LTECB" in extras.TINT2RC
+    assert "pm3ds-launcher.desktop" in extras.TINT2RC
+    assert "pm3ds-statusline" in extras.TINT2RC
+    assert "battery_hide" in extras.TINT2RC
+
+
+def test_rofi_theme_uses_dark_palette() -> None:
+    assert "rgba(11, 16, 32" in extras.ROFI_THEME
+    assert "DejaVu Sans Mono" in extras.ROFI_THEME
+
+
+def test_session_launches_openbox_and_panel() -> None:
+    assert "exec openbox" in extras.SESSION_SCRIPT
+    assert "pm3ds-keyboard-panel" in extras.SESSION_SCRIPT
+    assert "tint2" in extras.SESSION_SCRIPT
+    assert "xcompmgr" in extras.SESSION_SCRIPT
 
 
 def test_download_urls_include_github_fallback() -> None:
@@ -59,16 +89,16 @@ def test_motd_mentions_helpers() -> None:
     assert "hold Y" in extras.MOTD
 
 
-def test_home_launcher_is_wired_into_the_installer() -> None:
-    assert "POST-MORTE-3DS" in extras.HOME_LAUNCHER
+def test_desktop_user_is_wired_into_the_installer() -> None:
+    assert extras.USER_NAME == "3ds"
     assert "/usr/local/bin/pm3ds-xapp" in extras.HOME_LAUNCHER
-    assert "hid_buttons" in extras.HOME_LAUNCHER
-    assert "pm3ds-buttons" in extras.XAPP_SCRIPT
-    assert "jwm" in extras.XAPP_SCRIPT
-    assert "pm3ds-home" in extras.BASH_PROFILE_BLOCK
-    assert "PM3DS_NO_HOME" in extras.BASH_PROFILE_BLOCK
-    assert "--autologin root" in extras.GETTY_CONF
-    assert 'tty' in extras.GETTY_CONF and "tty1" in extras.GETTY_CONF
+    assert "startx" in extras.USER_BASH_PROFILE
+    assert "PM3DS_NO_X" in extras.USER_BASH_PROFILE
+    assert "/dev/tty1" in extras.USER_BASH_PROFILE
+    getty = extras.GETTY_CONF.format(user=extras.USER_NAME)
+    assert "--autologin 3ds" in getty
+    assert "tty1" in getty
+    assert "--autologin root" not in getty
 
 
 def test_home_launcher_draws_clean_tiles() -> None:
@@ -132,10 +162,15 @@ def test_package_sets_include_essentials() -> None:
     desktop = package_list("desktop")
     assert "xorg-minimal" in desktop
     assert "xf86-video-fbdev" in desktop
-    assert "jwm" in desktop
+    assert "openbox" in desktop
+    assert "tint2" in desktop
+    assert "rofi" in desktop
+    assert "xcompmgr" in desktop
+    assert "feh" in desktop
     assert "xterm" in desktop
-    assert "onboard" in desktop  # X11 on-screen keyboard
-    # These are not in the Void ARMv6 repository and must not be required.
+    assert "gtk+3" in desktop
+    # The custom GTK panel replaces these; they are not in the ARMv6 repo.
+    assert "onboard" not in desktop
     assert "matchbox-keyboard" not in desktop
     assert "xvkbd" not in desktop
 

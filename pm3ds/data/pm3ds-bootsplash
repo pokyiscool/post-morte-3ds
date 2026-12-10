@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Animated framebuffer boot splash for post-morte-3ds.
+
+Runs on tty1 just before X starts. It draws directly into /dev/fb0 using the
+same 90-degree mapping as fbcon and pm3ds-home, then exits after about 1.4 s.
+No dependencies, no GPU, and it never blocks the desktop if /dev/fb0 is gone.
+"""
+from __future__ import annotations
+
+import fcntl
+import mmap
+import os
+import struct
+import sys
+import time
+
+LW, LH = 400, 240
+FBW, FBH, STRIDE = 240, 400, 480
+
+KDSETMODE = 0x4B3A
+KD_TEXT = 0
+KD_GRAPHICS = 1
+
+BG_TOP = (7, 11, 22)
+BG_BOT = (13, 27, 42)
+ACCENT = (58, 209, 200)
+DIM = (40, 66, 86)
+TILE = (22, 37, 52)
+
+
+def rgb(r: int, g: int, b: int) -> int:
+    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+
+
+class Canvas:
+    def __init__(self, buf, fbw: int = FBW, stride: int = STRIDE) -> None:
+        self.buf, self.fbw, self.stride = buf, fbw, stride
+
+    def fill(self, color: int) -> None:
+        pair = struct.pack("<H", color)
+        self.buf[:] = pair * (len(self.buf) // 2)
+
+    def fill_rect(self, x: int, y: int, w: int, h: int, color: int) -> None:
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(LW, x + w), min(LH, y + h)
+        if x1 <= x0 or y1 <= y0:
+            return
+        run = struct.pack("<H", color) * (y1 - y0)
+        base = (self.fbw - y1) * 2
+        n = len(run)
+        for xx in range(x0, x1):
+            off = xx * self.stride + base
+            self.buf[off:off + n] = run
+
+    def gradient(self) -> None:
+        for y in range(LH):
+            t = y / max(1, LH - 1)
+            r = int(BG_TOP[0] + (BG_BOT[0] - BG_TOP[0]) * t)
+            g = int(BG_TOP[1] + (BG_BOT[1] - BG_TOP[1]) * t)
+            b = int(BG_TOP[2] + (BG_BOT[2] - BG_TOP[2]) * t)
+            self.fill_rect(0, y, LW, 1, rgb(r, g, b))
+
+
+def _console(mode: int) -> None:
+    for path in ("/dev/tty1", "/dev/tty0"):
+        try:
+            fd = os.open(path, os.O_RDWR)
+        except OSError:
+            continue
+        try:
+            fcntl.ioctl(fd, KDSETMODE, mode)
+            return
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+
+
+def _draw(c: Canvas, progress: float) -> None:
+    c.gradient()
+
+    # Three offset tiles as a simple logo.
+    accent = rgb(*ACCENT)
+    tile = rgb(*TILE)
+    dim = rgb(*DIM)
+    cx, cy = LW // 2, 92
+    for i, (dx, dy, color) in enumerate(
+        ((-26, -18, tile), (0, -6, rgb(24, 58, 68)), (26, 6, accent))
+    ):
+        c.fill_rect(cx + dx - 22, cy + dy - 14, 44, 28, color)
+        newer = accent if i == 2 else dim
+        c.fill_rect(cx + dx - 22, cy + dy + 14, 44, 2, newer)
+
+    # Progress bar.
+    bw, bh = 220, 4
+    bx, by = (LW - bw) // 2, 176
+    c.fill_rect(bx, by, bw, bh, rgb(22, 34, 46))
+    filled = max(1, int(bw * max(0.02, progress)))
+    c.fill_rect(bx, by, filled, bh, accent)
+
+    # Three pulsing dots under the logo.
+    for i in range(3):
+        phase = (progress * 6.0 - i * 0.9) % 3.0
+        bright = 1.0 - min(1.0, abs(phase - 1.0))
+        col = rgb(int(58 * bright + 16), int(209 * bright + 30), int(200 * bright + 40))
+        c.fill_rect(LW // 2 - 18 + i * 14, 148, 5, 5, col)
+
+
+def main() -> int:
+    try:
+        fd = os.open("/dev/fb0", os.O_RDWR)
+        mm = mmap.mmap(fd, STRIDE * FBH, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+    except OSError:
+        return 0
+
+    _console(KD_GRAPHICS)
+    try:
+        c = Canvas(mm)
+        started = time.monotonic()
+        duration = 1.35
+        while True:
+            t = (time.monotonic() - started) / duration
+            if t >= 1.0:
+                break
+            # ease-out for a smooth finish
+            _draw(c, 1.0 - (1.0 - t) ** 2)
+            time.sleep(0.03)
+        _draw(c, 1.0)
+        time.sleep(0.12)
+    finally:
+        try:
+            mm.flush()
+        except Exception:
+            pass
+        try:
+            mm.close()
+        finally:
+            os.close(fd)
+        _console(KD_TEXT)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

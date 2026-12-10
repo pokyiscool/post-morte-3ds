@@ -1,0 +1,44 @@
+#!/bin/sh
+# post-morte-3ds graphical session: Openbox + tint2 + a light compositor.
+# Openbox is exec'd as the session process, so quitting it ends X cleanly.
+
+export XKB_DEFAULT_LAYOUT="${XKB_DEFAULT_LAYOUT:-us}"
+export GTK_THEME="${GTK_THEME:-Adwaita:dark}"
+
+# A session bus keeps GTK/rofi happy even without a system dbus service.
+if command -v dbus-launch >/dev/null 2>&1; then
+    eval "$(dbus-launch --sh-syntax 2>/dev/null)" || true
+fi
+
+# Physical 3DS buttons -> pointer clicks + keys.
+/usr/local/bin/pm3ds-buttons >/tmp/pm3ds-buttons.log 2>&1 &
+
+# Light software compositor (no GPU): window fades + soft shadows.
+# Set PM3DS_NO_COMPOSITOR=1 in the environment to disable it on a slow card.
+if [ -z "${PM3DS_NO_COMPOSITOR:-}" ] && command -v xcompmgr >/dev/null 2>&1; then
+    xcompmgr -c -t-5 -l-5 -r4.2 -f >/tmp/pm3ds-xcompmgr.log 2>&1 &
+fi
+
+# Wallpaper.
+if command -v feh >/dev/null 2>&1; then
+    feh --bg-fill /usr/local/share/post-morte-3ds/wallpaper.png >/dev/null 2>&1 &
+else
+    xsetroot -solid '#0b1020' >/dev/null 2>&1 || true
+fi
+
+# Bottom panel: launcher, taskbar, CPU/net, clock, battery.
+if command -v tint2 >/dev/null 2>&1; then
+    tint2 -c "$HOME/.config/tint2/tint2rc" >/tmp/pm3ds-tint2.log 2>&1 &
+fi
+
+# On-screen keyboard + trackpad overlay. Starts hidden; Select toggles it.
+/usr/local/bin/pm3ds-keyboard-panel >/tmp/pm3ds-panel.log 2>&1 &
+
+# Animated session splash; exits by itself after ~1.5 s.
+/usr/local/bin/pm3ds-splash >/tmp/pm3ds-splash.log 2>&1 &
+
+if command -v openbox >/dev/null 2>&1; then
+    exec openbox
+fi
+echo "openbox not found; falling back to xterm" >&2
+exec xterm -fa "DejaVu Sans Mono" -fs 9 -bg black -fg white

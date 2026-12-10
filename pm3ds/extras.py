@@ -7,12 +7,38 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import rootfs
-from .util import PMError, have, run
+from .util import PMError, have, run, run_sudo
 
 SHARE = "usr/local/share/post-morte-3ds"
 KEYBOARD_DIR = f"{SHARE}/keyboard"
 DATA_DIR = Path(__file__).with_name("data")
-HOME_LAUNCHER = (DATA_DIR / "pm3ds-home").read_text(encoding="utf-8")
+
+# Generic desktop account. The console auto-logs in as this user, so there is
+# no password to type with a d-pad. Root keeps its password for recovery.
+USER_NAME = "3ds"
+USER_UID = 1000
+USER_GID = 1000
+USER_HOME = f"home/{USER_NAME}"
+
+
+def _data(name: str) -> str:
+    return (DATA_DIR / name).read_text(encoding="utf-8")
+
+
+HOME_LAUNCHER = _data("pm3ds-home")
+SESSION_SCRIPT = _data("pm3ds-session")
+LAUNCHER_SCRIPT = _data("pm3ds-launcher")
+STATUSLINE_SCRIPT = _data("pm3ds-statusline")
+SPLASH_SCRIPT = _data("pm3ds-splash")
+BOOTSPLASH_SCRIPT = _data("pm3ds-bootsplash")
+KEYBOARD_PANEL_SCRIPT = _data("pm3ds-keyboard-panel")
+OPENBOX_RC = _data("pm3ds-openbox-rc.xml")
+OPENBOX_MENU = _data("pm3ds-menu.xml")
+TINT2RC = _data("pm3ds-tint2rc")
+ROFI_THEME = _data("pm3ds-rofi.rasi")
+LAUNCHER_DESKTOP = _data("pm3ds-launcher.desktop")
+TERMINAL_DESKTOP = _data("pm3ds-terminal.desktop")
+FILES_DESKTOP = _data("pm3ds-files.desktop")
 
 MOTD = r"""
  ___  ___  ___  _____   __  __  ___  ___ _____ ___
@@ -22,12 +48,15 @@ MOTD = r"""
 
   post-morte-3ds :: Void Linux on your Nintendo 3DS
 
+  Linux boots straight into the Openbox desktop as the user '3ds'.
+
   pm3ds-status     show system, battery, network
   pm3ds-wifi       connect to WiFi
   pm3ds-sound      probe/unmute audio (upstream has no driver)
-  pm3ds-home       3DS-style direct-framebuffer app menu
-  startx           JWM desktop + xterm
-  pm3ds-keyboard   X11 on-screen keyboard
+  pm3ds-launcher   open the app launcher (physical Start)
+  pm3ds-keyboard-panel  toggle the on-screen keyboard + trackpad
+  pm3ds-home       optional framebuffer app menu
+  startx           start the desktop again from a text console
   pm3ds-provision  retry the starter package set (needs WiFi)
 
   Boot back into Linux: power off, hold Y, press power.
@@ -44,33 +73,49 @@ alias kb='pm3ds-keyboard &'
 # <<< post-morte-3ds <<<
 """
 
-# Login shell startup. The 3DS has no keyboard attached to tty1, so after
-# login show the direct-framebuffer home menu instead of a bare prompt.
-# B (or Ctrl-C) drops to a shell, and `pm3ds-home` shows the menu again.
-BASH_PROFILE_BLOCK = r"""
+# The generic desktop user. .bash_profile starts X automatically on tty1, so
+# powering on lands straight in the desktop. Logging out of X gives a shell;
+# `startx` brings the desktop back. Set PM3DS_NO_X=1 to stay in text mode.
+USER_BASHRC = r"""
 # >>> post-morte-3ds >>>
-[ -f /root/.bashrc ] && . /root/.bashrc
+export PS1='\[\033[1;36m\]3ds\[\033[0m\]:\w\$ '
+alias ls='ls --color=auto'
+alias ll='ls -alF'
+alias la='ls -A'
+alias x='startx'
+alias apps='pm3ds-launcher'
+alias kb='pm3ds-keyboard-panel --toggle'
+# <<< post-morte-3ds <<<
+"""
 
-if [ -z "$PM3DS_HOME_SHOWN" ] && [ -z "$PM3DS_NO_HOME" ] \
-   && [ -t 0 ] && [ -c /dev/fb0 ] \
-   && [ "$(tty 2>/dev/null)" = "/dev/tty1" ] \
-   && command -v pm3ds-home >/dev/null 2>&1; then
-    export PM3DS_HOME_SHOWN=1
-    pm3ds-home
+USER_BASH_PROFILE = r"""
+# >>> post-morte-3ds >>>
+[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+
+if [ -z "$DISPLAY" ] && [ -z "$PM3DS_NO_X" ] \
+   && [ -t 0 ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ] \
+   && command -v startx >/dev/null 2>&1; then
+    command -v pm3ds-bootsplash >/dev/null 2>&1 && pm3ds-bootsplash
+    exec startx
 fi
 # <<< post-morte-3ds <<<
 """
 
-# Boot straight into the home menu: auto-login root on the console VT. Other
-# VTs (tty2-tty6) still ask for the root password. The console is a handheld
-# game system, so the alternative is typing the password with a d-pad every
-# boot. Set PM3DS_NO_HOME=1 in /root/.bash_profile to skip the menu and land in
-# a shell instead.
-GETTY_CONF = """# post-morte-3ds: auto-login on tty1 so the console opens pm3ds-home.
+# Root still gets a normal shell and can run startx manually, but it does not
+# auto-start the desktop; the handheld account is '3ds'.
+ROOT_BASH_PROFILE = r"""
+# >>> post-morte-3ds >>>
+[ -f /root/.bashrc ] && . /root/.bashrc
+# <<< post-morte-3ds <<<
+"""
+
+# Auto-login the generic desktop user on tty1. tty2-tty6 keep the normal
+# password prompt (root / the card password).
+GETTY_CONF = """# post-morte-3ds: auto-login the desktop user on tty1.
 # tty2-tty6 keep the normal password prompt (root / a).
 if [ -x /sbin/agetty -o -x /bin/agetty ]; then
-    if [ "${tty}" = "tty1" ]; then
-        GETTY_ARGS="--noclear --autologin root"
+    if [ "${{tty}}" = "tty1" ]; then
+        GETTY_ARGS="--noclear --autologin {user}"
     fi
 fi
 
@@ -78,208 +123,34 @@ BAUD_RATE=38400
 TERM_NAME=linux
 """
 
-# Run a single X client from the home menu. startx executes this as the X
-# session, so the physical buttons keep working and the app gets a window
-# manager, tray and titlebar.
+# Run a single X client from the optional framebuffer menu. startx executes
+# this as the X session, so the physical buttons keep working and the app gets
+# a window manager, panel and titlebar.
 XAPP_SCRIPT = """#!/bin/sh
 # post-morte-3ds: open one application on top of the X desktop.
-# JWM stays the session process, so its "Exit to console" ends X cleanly and
-# returns to the framebuffer home menu instead of leaving an orphan window.
+# Openbox stays the session process, so closing it ends X cleanly and returns
+# to the framebuffer menu instead of leaving an orphan window.
 /usr/local/bin/pm3ds-buttons >/tmp/pm3ds-buttons.log 2>&1 &
-xsetroot -solid '#101820' >/dev/null 2>&1 || true
-if command -v jwm >/dev/null 2>&1; then
+xsetroot -solid '#0b1020' >/dev/null 2>&1 || true
+if command -v openbox >/dev/null 2>&1; then
     "$@" >/tmp/pm3ds-app.log 2>&1 &
-    exec jwm
+    exec openbox
 fi
 exec "$@"
 """
 
-# matchbox-keyboard layout: every key uses the documented <default>/<shifted>
-# structure. The 3DS touchscreen is small, so the layout is deliberately compact
-# but still has Shift, Backspace, Enter, Tab, Ctrl, Alt, space and arrow keys.
-# This is optional: Void ARMv6 does not package matchbox-keyboard. The stock
-# 3DS-Linux virtual keyboard lives on the bottom screen and works in the
-# console; onboard is the installable X11 option.
-KEYBOARD_XML = """<?xml version="1.0" encoding="UTF-8"?>
-<keyboard>
-  <options></options>
-  <layout id="pm3ds">
-    <row>
-      <key width="10" obey-caps="true"><default display="1"/><shifted display="!"/></key>
-      <key width="10" obey-caps="true"><default display="2"/><shifted display="@"/></key>
-      <key width="10" obey-caps="true"><default display="3"/><shifted display="#"/></key>
-      <key width="10" obey-caps="true"><default display="4"/><shifted display="$"/></key>
-      <key width="10" obey-caps="true"><default display="5"/><shifted display="%"/></key>
-      <key width="10" obey-caps="true"><default display="6"/><shifted display="^"/></key>
-      <key width="10" obey-caps="true"><default display="7"/><shifted display="&amp;"/></key>
-      <key width="10" obey-caps="true"><default display="8"/><shifted display="*"/></key>
-      <key width="10" obey-caps="true"><default display="9"/><shifted display="("/></key>
-      <key width="10" obey-caps="true"><default display="0"/><shifted display=")"/></key>
-      <key width="10" obey-caps="true"><default display="-"/><shifted display="_"/></key>
-      <key fill="true"><default display="Bksp" action="backspace"/></key>
-    </row>
-    <row>
-      <key width="10" obey-caps="true"><default display="q"/><shifted display="Q"/></key>
-      <key width="10" obey-caps="true"><default display="w"/><shifted display="W"/></key>
-      <key width="10" obey-caps="true"><default display="e"/><shifted display="E"/></key>
-      <key width="10" obey-caps="true"><default display="r"/><shifted display="R"/></key>
-      <key width="10" obey-caps="true"><default display="t"/><shifted display="T"/></key>
-      <key width="10" obey-caps="true"><default display="y"/><shifted display="Y"/></key>
-      <key width="10" obey-caps="true"><default display="u"/><shifted display="U"/></key>
-      <key width="10" obey-caps="true"><default display="i"/><shifted display="I"/></key>
-      <key width="10" obey-caps="true"><default display="o"/><shifted display="O"/></key>
-      <key width="10" obey-caps="true"><default display="p"/><shifted display="P"/></key>
-      <key width="10" obey-caps="true"><default display="["/><shifted display="{"/></key>
-      <key fill="true" obey-caps="true"><default display="]"/><shifted display="}"/></key>
-    </row>
-    <row>
-      <key width="10" obey-caps="true"><default display="a"/><shifted display="A"/></key>
-      <key width="10" obey-caps="true"><default display="s"/><shifted display="S"/></key>
-      <key width="10" obey-caps="true"><default display="d"/><shifted display="D"/></key>
-      <key width="10" obey-caps="true"><default display="f"/><shifted display="F"/></key>
-      <key width="10" obey-caps="true"><default display="g"/><shifted display="G"/></key>
-      <key width="10" obey-caps="true"><default display="h"/><shifted display="H"/></key>
-      <key width="10" obey-caps="true"><default display="j"/><shifted display="J"/></key>
-      <key width="10" obey-caps="true"><default display="k"/><shifted display="K"/></key>
-      <key width="10" obey-caps="true"><default display="l"/><shifted display="L"/></key>
-      <key width="10" obey-caps="true"><default display=";"/><shifted display=":"/></key>
-      <key width="10" obey-caps="true"><default display="'"/><shifted display="&quot;"/></key>
-      <key fill="true"><default display="Enter" action="return"/></key>
-    </row>
-    <row>
-      <key width="22"><default display="Shift" action="modifier:shift"/></key>
-      <key width="10" obey-caps="true"><default display="z"/><shifted display="Z"/></key>
-      <key width="10" obey-caps="true"><default display="x"/><shifted display="X"/></key>
-      <key width="10" obey-caps="true"><default display="c"/><shifted display="C"/></key>
-      <key width="10" obey-caps="true"><default display="v"/><shifted display="V"/></key>
-      <key width="10" obey-caps="true"><default display="b"/><shifted display="B"/></key>
-      <key width="10" obey-caps="true"><default display="n"/><shifted display="N"/></key>
-      <key width="10" obey-caps="true"><default display="m"/><shifted display="M"/></key>
-      <key width="10" obey-caps="true"><default display=","/><shifted display="&lt;"/></key>
-      <key width="10" obey-caps="true"><default display="."/><shifted display="&gt;"/></key>
-      <key width="10" obey-caps="true"><default display="/"/><shifted display="?"/></key>
-      <key fill="true"><default display="Shift" action="modifier:shift"/></key>
-    </row>
-    <row>
-      <key width="16"><default display="Tab" action="tab"/></key>
-      <key width="16"><default display="Ctrl" action="modifier:ctrl"/></key>
-      <key width="16"><default display="Alt" action="modifier:alt"/></key>
-      <key fill="true"><default display="Space" action="space"/></key>
-      <key width="12"><default display="&lt;-" action="left"/></key>
-      <key width="12"><default display="^" action="up"/></key>
-      <key width="12"><default display="v" action="down"/></key>
-      <key width="12"><default display="-&gt;" action="right"/></key>
-    </row>
-  </layout>
-</keyboard>
-"""
-
-KEYBOARD_LAUNCHER = """#!/bin/sh
-# Start the best available X11 on-screen keyboard.
-# 3DS-Linux also has a built-in bottom-screen keyboard in the console; this
-# helper is for X11, where the console keyboard is not visible.
-DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if command -v onboard >/dev/null 2>&1; then
-    exec onboard
-fi
-if command -v matchbox-keyboard >/dev/null 2>&1; then
-    # MB_KBD_CONFIG is the portable way to load a custom layout. (-f means
-    # font-family in newer matchbox-keyboard releases, so do not use it here.)
-    export MB_KBD_CONFIG="$DIR/matchbox-keyboard.xml"
-    exec matchbox-keyboard
-fi
-if command -v xvkbd >/dev/null 2>&1; then
-    exec xvkbd -geometry 400x140 -no-keypad
-fi
-echo "No X11 on-screen keyboard is installed."
-echo "3DS-Linux's built-in bottom-screen keyboard still works in the console."
-echo "Install the optional X11 keyboard with: xbps-install -y onboard"
-exit 1
-"""
-
+# startx runs this small wrapper; the real session is pm3ds-session.
 XINITRC_TEMPLATE = """#!/bin/sh
 # post-morte-3ds X session
 export XKB_DEFAULT_LAYOUT="{layout}"
 export XKB_DEFAULT_VARIANT="{variant}"
-
-# Bridge the physical 3DS buttons (A/B/X/Y/Start/Select/d-pad) into normal X
-# clicks and keys. libinput refuses the gamepad, so this daemon does it.
-/usr/local/bin/pm3ds-buttons >/tmp/pm3ds-buttons.log 2>&1 &
-
-xsetroot -solid '#101820' >/dev/null 2>&1 || true
-
-# The LCD is 400x240 in 2D mode (see 10-pm3ds-fbdev.conf). Keep the first
-# terminal small enough to fit the top screen above the tray.
-xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 \\
-      -xrm 'XTerm*cursorBlink: false' -bg black -fg white >/dev/null 2>&1 &
-
-if command -v {wm} >/dev/null 2>&1; then
-    exec {wm}
-fi
-echo "Window manager '{wm}' not found; staying in xterm."
-exec xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 \\
-      -xrm 'XTerm*cursorBlink: false'
+exec /usr/local/bin/pm3ds-session
 """
 
-JWM_CONFIG = """<?xml version="1.0"?>
-<JWM>
-    <!-- Start button (mapped to F10 by pm3ds-buttons) opens the menu -->
-    <Key key="F10">root:3</Key>
-
-    <RootMenu onroot="3">
-        <Program label="Terminal">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -xrm 'XTerm*cursorBlink: false'</Program>
-        <Program label="File manager">pcmanfm</Program>
-        <Program label="Files (mc)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e mc</Program>
-        <Program label="Run command...">dmenu_run</Program>
-        <Separator/>
-        <Menu label="Internet">
-            <Program label="Web browser (Dillo)">dillo</Program>
-            <Program label="WiFi setup">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e pm3ds-wifi</Program>
-            <Program label="System status">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e sh -c 'pm3ds-status; echo; echo "Press Enter to close"; read x'</Program>
-        </Menu>
-        <Menu label="Documents">
-            <Program label="PDF viewer (epdfview)">epdfview</Program>
-            <Program label="Image viewer">gpicview</Program>
-            <Program label="Archive manager">xarchiver</Program>
-            <Program label="Text editor (Leafpad)">leafpad</Program>
-            <Program label="Editor (nano)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e nano</Program>
-        </Menu>
-        <Menu label="Office">
-            <Program label="Spreadsheet (sc-im)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e sc-im</Program>
-            <Program label="Calendar (calcurse)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e calcurse</Program>
-            <Program label="Calculator">galculator</Program>
-            <Program label="Clock">xclock -digital -geometry 220x80+10+10</Program>
-        </Menu>
-        <Menu label="Games">
-            <Program label="Chess (xboard)">xboard</Program>
-            <Program label="Text adventure (Frotz)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e frotz</Program>
-        </Menu>
-        <Separator/>
-        <Program label="Task manager (htop)">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e htop</Program>
-        <Program label="On-screen keyboard">pm3ds-keyboard</Program>
-        <Separator/>
-        <Menu label="System">
-            <Program label="Sound check">xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 -e pm3ds-sound</Program>
-            <Program label="Screenshot">scrot '/root/shot-%Y%m%d-%H%M%S.png'</Program>
-            <Restart label="Restart JWM"/>
-            <Exit label="Exit to console"/>
-            <Program label="Reboot">reboot</Program>
-            <Program label="Power off">poweroff</Program>
-        </Menu>
-    </RootMenu>
-
-    <Tray x="0" y="-1" height="24">
-        <TrayButton label="Menu">root:3</TrayButton>
-        <TrayButton label="Term">exec:xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0</TrayButton>
-        <TrayButton label="Files">exec:pcmanfm</TrayButton>
-        <TrayButton label="Apps">exec:dmenu_run</TrayButton>
-        <TrayButton label="Kbd">exec:pm3ds-keyboard</TrayButton>
-        <TaskList maxwidth="160"/>
-        <Clock format="%H:%M"/>
-    </Tray>
-
-    <StartupCommand>xsetroot -solid '#101820'</StartupCommand>
-</JWM>
+# The on-screen keyboard is a GTK3 slide-up panel with its own trackpad.
+# This wrapper keeps the historical `pm3ds-keyboard` command working.
+KEYBOARD_WRAPPER = """#!/bin/sh
+exec /usr/local/bin/pm3ds-keyboard-panel --toggle "$@"
 """
 
 XORG_KEYBOARD = """Section "InputClass"
@@ -322,7 +193,7 @@ navigation on the top screen.
 
 A ......... left click        B ......... right click
 X ......... middle click      Y ......... Escape
-Start ..... open menu (F10)   Select .... toggle on-screen keyboard
+Start ..... app launcher      Select .... on-screen keyboard
 D-pad ..... arrow keys        L/R ....... PageUp / PageDown
 """
 import os, struct, subprocess, sys, time
@@ -336,7 +207,6 @@ KEY_UP, KEY_LEFT, KEY_RIGHT, KEY_DOWN = 103, 105, 106, 108
 CLICKS = {BTN_A: "1", BTN_B: "3", BTN_X: "2"}
 KEYS = {
     BTN_Y: "Escape",
-    BTN_START: "F10",
     BTN_TL: "Page_Up",
     BTN_TR: "Page_Down",
     KEY_UP: "Up",
@@ -375,18 +245,16 @@ def find_event_device():
                             return "/dev/input/" + tok
     return None
 
-def toggle_keyboard():
+def run(*args):
     try:
-        running = subprocess.run(["pgrep", "-f", "onboard|matchbox-keyboard|xvkbd"],
-                                 stdout=subprocess.DEVNULL).returncode == 0
-    except Exception:
-        running = False
-    if running:
-        subprocess.Popen(["pkill", "-f", "onboard|matchbox-keyboard|xvkbd"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    else:
-        subprocess.Popen(["pm3ds-keyboard"],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.Popen(list(args),
+                         stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    except Exception as e:
+        log("spawn failed: %s" % e)
+
+def toggle_keyboard():
+    run("/usr/local/bin/pm3ds-keyboard-panel", "--toggle")
 
 def main():
     dev = os.environ.get("PM3DS_BUTTONS_DEV") or find_event_device()
@@ -415,6 +283,8 @@ def main():
         last = now
         if code in CLICKS:
             xdotool("click", CLICKS[code])
+        elif code == BTN_START:
+            run("/usr/local/bin/pm3ds-launcher")
         elif code == BTN_SELECT:
             toggle_keyboard()
         elif code in KEYS:
@@ -432,58 +302,48 @@ This card boots 3DS-Linux (Void Linux, ARMv6) instead of the stock 3DS OS.
 
 BOOTING
   Power the console off. Hold Y, then press power. Keep holding Y until the
-  Linux loader appears. The console auto-logs in as root and opens the home
-  menu; other VTs (tty2-tty6) still use root / {password}.
-
-HOME MENU
-  The console auto-logs in as root and starts pm3ds-home, a 3DS-style icon grid
-  drawn straight into the framebuffer (no X, no software rotation), so it
-  responds immediately. Move with the d-pad, A opens the selected app, B
-  returns to the shell. Start opens the full JWM desktop. To skip the menu at
-  boot, add `export PM3DS_NO_HOME=1` to /root/.bash_profile; run `pm3ds-home`
-  at any prompt to show it again. tty2-tty6 keep the normal password login.
-
-FIRST STEPS
-  pm3ds-status       system + battery + network summary
-  pm3ds-wifi         connect to a WiFi network
-  pm3ds-sound        check audio (upstream has no working driver)
-  pm3ds-home         3DS-style direct-framebuffer app menu
-  startx             start JWM and a terminal
-  pm3ds-keyboard     X11 on-screen keyboard
-  xbps-install -Syu  update the whole system
-  passwd             change the root password
-
-WIFI
-  {wifi_note}
+  Linux loader appears. Linux auto-logs in as the user '3ds' on tty1 and
+  starts the Openbox desktop. Other VTs (tty2-tty6) still ask for a password;
+  use root / {password}.
 
 DESKTOP
-  The desktop profile installs Xorg, JWM, xterm and DejaVu fonts. JWM gives a
-  taskbar at the bottom of the top screen; press Start (or right-click the
-  desktop) for Terminal, file managers (pcmanfm, mc, nnn), a command runner
-  (dmenu), and submenus:
-    Internet   Dillo browser, WiFi setup, system status
-    Documents  PDF viewer (epdfview), image viewer (gpicview), archives
-               (xarchiver), text editor (leafpad/nano)
-    Office     spreadsheet (sc-im), calendar (calcurse), calculator, clock
-    Games      chess (xboard + GNU Chess), text adventures (Frotz)
-    System     sound check, screenshot (scrot), restart/exit/reboot/power off
+  The desktop is Openbox with a tint2 panel at the bottom, a rofi launcher on
+  the Start button, the feh wallpaper, and xcompmgr for light fades/shadows.
+  The panel has a launcher, task list, live CPU/network text, clock and battery.
+  Right-click the desktop for a small menu.
+
+  Start ...... open the rofi app launcher at any time
+  Select ..... slide the on-screen keyboard + trackpad panel up or down
+  The custom panel has a full keyboard and a drag-to-move trackpad: drag inside
+  the pad to move the pointer, tap to click, and use L/M/R for mouse buttons.
 
   The top screen runs at 400x240 in 2D mode. Its native framebuffer is a
-  240x400 portrait image, and the installer tells the X fbdev driver to rotate
-  it (Option "Rotate" "CW"), so the desktop is upright. If you ever see it
-  sideways in a narrow strip, that config file is missing or was overwritten:
-  /etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf
+  240x400 portrait image, and the X fbdev config rotates it so the desktop is
+  upright: /etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf
 
   The bundled bootloader runs the CPU at 804 MHz instead of 268 MHz, roughly
   tripling desktop speed. X still uses a software framebuffer, so very large
   full-screen redraws remain slow; keep windows small. After a failed start,
   read /var/log/Xorg.0.log.
 
+FIRST STEPS
+  pm3ds-status       system + battery + network summary
+  pm3ds-wifi         connect to a WiFi network
+  pm3ds-sound        check audio (upstream has no working driver)
+  pm3ds-launcher     open the app launcher (also the Start button)
+  pm3ds-keyboard-panel  toggle the on-screen keyboard + trackpad
+  pm3ds-home         optional framebuffer app menu
+  xbps-install -Syu  update the whole system
+  passwd             change the root password
+
+WIFI
+  {wifi_note}
+
 CONTROLS (X desktop)
   Circle pad .... move the pointer
   A ............. left click         B ............. right click
   X ............. middle click       Y ............. Escape
-  Start ......... open the menu      Select ........ on-screen keyboard
+  Start ......... app launcher       Select ........ keyboard panel
   D-pad ......... arrow keys         L / R ......... PageUp / PageDown
 
 USB / PACKAGES
@@ -724,7 +584,7 @@ class ExtrasOptions:
     keymap: str = "us"
     password: str = "a"
     install_mode: str = "desktop"  # minimal | standard | desktop
-    wm: str = "jwm"
+    wm: str = "openbox"
     packages: list[str] = field(default_factory=list)
     wifi_note: str = "Run the wifi_fw GM9 script, then pm3ds wifi on your PC."
     install_desktop: bool = True
@@ -749,10 +609,79 @@ def apply_extras(mountpoint: Path, opts: ExtrasOptions, *, dry_run: bool = False
     _set_keymap(mountpoint, opts, dry_run=dry_run)
     _set_timezone(mountpoint, opts, dry_run=dry_run)
     _set_root_password(mountpoint, opts, dry_run=dry_run)
+    _ensure_user(mountpoint, dry_run=dry_run)
     _write_identity_files(mountpoint, opts, dry_run=dry_run)
     _write_helper_scripts(mountpoint, opts, dry_run=dry_run)
     if opts.install_desktop or opts.install_mode == "desktop":
         _write_desktop(mountpoint, opts, dry_run=dry_run)
+    _chown_home(mountpoint, dry_run=dry_run)
+
+
+def _ensure_user(mountpoint: Path, *, dry_run: bool) -> None:
+    """Create the passwordless desktop account and its groups offline."""
+    passwd = rootfs.read_file(mountpoint, "etc/passwd", dry_run=dry_run)
+    if not re.search(rf"(?m)^{re.escape(USER_NAME)}:", passwd):
+        line = (
+            f"{USER_NAME}:x:{USER_UID}:{USER_GID}:3DS User:"
+            f"/home/{USER_NAME}:/bin/bash\n"
+        )
+        passwd = (passwd.rstrip("\n") + "\n" if passwd else "") + line
+        rootfs.write_file(mountpoint, "etc/passwd", passwd, dry_run=dry_run)
+
+    shadow = rootfs.read_file(mountpoint, "etc/shadow", dry_run=dry_run)
+    if not re.search(rf"(?m)^{re.escape(USER_NAME)}:", shadow):
+        # Empty password field: the account has no password. The console
+        # auto-login means nobody has to type it.
+        shadow = (shadow.rstrip("\n") + "\n" if shadow else "") + (
+            f"{USER_NAME}::19000:0:99999:7:::\n"
+        )
+        rootfs.write_file(mountpoint, "etc/shadow", shadow, mode=0o600, dry_run=dry_run)
+
+    group = rootfs.read_file(mountpoint, "etc/group", dry_run=dry_run)
+    lines = group.splitlines()
+    names = {line.split(":", 1)[0] for line in lines if line}
+    if USER_NAME not in names:
+        lines.append(f"{USER_NAME}:x:{USER_GID}:")
+    wanted = {"audio", "video", "input", "wheel", "users", "plugdev"}
+    updated: list[str] = []
+    for line in lines:
+        fields = line.split(":")
+        if len(fields) >= 4 and fields[0] in wanted:
+            members = [m for m in fields[3].split(",") if m]
+            if USER_NAME not in members:
+                members.append(USER_NAME)
+            fields[3] = ",".join(members)
+            line = ":".join(fields)
+        updated.append(line)
+    new_group = "\n".join(updated) + ("\n" if updated else "")
+    if new_group != group:
+        rootfs.write_file(mountpoint, "etc/group", new_group, dry_run=dry_run)
+
+    rootfs.ensure_dir(mountpoint, USER_HOME, mode=0o700, dry_run=dry_run)
+
+
+def _chown_home(mountpoint: Path, *, dry_run: bool) -> None:
+    target = mountpoint / USER_HOME
+    if dry_run:
+        print(f"  [dry-run] chown -R {USER_UID}:{USER_GID} {target}")
+        return
+    run_sudo(["chown", "-R", f"{USER_UID}:{USER_GID}", str(target)], check=False)
+    run_sudo(["chmod", "700", str(target)], check=False)
+
+
+def _inject(mountpoint: Path, relative: str, block: str, *, dry_run: bool) -> None:
+    """Replace a marked block, or append it if the file does not have one."""
+    existing = rootfs.read_file(mountpoint, relative, dry_run=dry_run)
+    marker = "# >>> post-morte-3ds >>>"
+    end_marker = "# <<< post-morte-3ds <<<"
+    start = existing.find(marker)
+    end = existing.find(end_marker, start) if start != -1 else -1
+    if start != -1 and end != -1:
+        end += len(end_marker)
+        combined = existing[:start] + block.strip("\n") + existing[end:]
+    else:
+        combined = (existing.rstrip("\n") + "\n" if existing else "") + block.lstrip("\n")
+    rootfs.write_file(mountpoint, relative, combined.lstrip("\n"), dry_run=dry_run)
 
 
 def _set_hostname(mountpoint: Path, opts: ExtrasOptions, *, dry_run: bool) -> None:
@@ -820,41 +749,38 @@ def _write_identity_files(mountpoint: Path, opts: ExtrasOptions, *, dry_run: boo
         WELCOME.format(password=opts.password or "a", wifi_note=opts.wifi_note),
         dry_run=dry_run,
     )
-    bashrc = rootfs.read_file(mountpoint, "root/.bashrc", dry_run=dry_run)
-    if "# >>> post-morte-3ds >>>" not in bashrc:
-        combined = (bashrc.rstrip("\n") + "\n" if bashrc else "") + BASHRC_BLOCK
-        rootfs.write_file(mountpoint, "root/.bashrc", combined.lstrip("\n"), dry_run=dry_run)
-    profile = rootfs.read_file(mountpoint, "root/.bash_profile", dry_run=dry_run)
-    if "# >>> post-morte-3ds >>>" not in profile:
-        combined = (profile.rstrip("\n") + "\n" if profile else "") + BASH_PROFILE_BLOCK
-        rootfs.write_file(mountpoint, "root/.bash_profile", combined.lstrip("\n"), dry_run=dry_run)
+    rootfs.write_file(
+        mountpoint,
+        f"{USER_HOME}/POST-MORTE-3DS.txt",
+        WELCOME.format(password=opts.password or "a", wifi_note=opts.wifi_note),
+        dry_run=dry_run,
+    )
+    _inject(mountpoint, "root/.bashrc", BASHRC_BLOCK, dry_run=dry_run)
+    _inject(mountpoint, "root/.bash_profile", ROOT_BASH_PROFILE, dry_run=dry_run)
+    _inject(mountpoint, f"{USER_HOME}/.bashrc", USER_BASHRC, dry_run=dry_run)
+    _inject(mountpoint, f"{USER_HOME}/.bash_profile", USER_BASH_PROFILE, dry_run=dry_run)
 
 
 def _write_helper_scripts(mountpoint: Path, opts: ExtrasOptions, *, dry_run: bool) -> None:
-    rootfs.write_file(mountpoint, "usr/local/bin/pm3ds-status", STATUS_SCRIPT, mode=0o755, dry_run=dry_run)
-    rootfs.write_file(mountpoint, "usr/local/bin/pm3ds-wifi", WIFI_SCRIPT, mode=0o755, dry_run=dry_run)
-    rootfs.write_file(mountpoint, "usr/local/bin/pm3ds-sound", SOUND_SCRIPT, mode=0o755, dry_run=dry_run)
-    rootfs.write_file(
-        mountpoint,
-        "usr/local/bin/pm3ds-desktop",
-        '#!/bin/sh\nexec startx "$@"\n',
-        mode=0o755,
-        dry_run=dry_run,
-    )
-    rootfs.write_file(
-        mountpoint,
-        "usr/local/bin/pm3ds-home",
-        HOME_LAUNCHER,
-        mode=0o755,
-        dry_run=dry_run,
-    )
-    rootfs.write_file(
-        mountpoint,
-        "usr/local/bin/pm3ds-xapp",
-        XAPP_SCRIPT,
-        mode=0o755,
-        dry_run=dry_run,
-    )
+    scripts = {
+        "pm3ds-status": STATUS_SCRIPT,
+        "pm3ds-wifi": WIFI_SCRIPT,
+        "pm3ds-sound": SOUND_SCRIPT,
+        "pm3ds-desktop": '#!/bin/sh\nexec startx "$@"\n',
+        "pm3ds-home": HOME_LAUNCHER,
+        "pm3ds-xapp": XAPP_SCRIPT,
+        "pm3ds-session": SESSION_SCRIPT,
+        "pm3ds-launcher": LAUNCHER_SCRIPT,
+        "pm3ds-statusline": STATUSLINE_SCRIPT,
+        "pm3ds-splash": SPLASH_SCRIPT,
+        "pm3ds-bootsplash": BOOTSPLASH_SCRIPT,
+        "pm3ds-keyboard-panel": KEYBOARD_PANEL_SCRIPT,
+        "pm3ds-buttons": BUTTONS_SCRIPT,
+        "pm3ds-keyboard": KEYBOARD_WRAPPER,
+    }
+    for name, content in scripts.items():
+        rootfs.write_file(mountpoint, f"usr/local/bin/{name}", content, mode=0o755, dry_run=dry_run)
+
     packages = " ".join(opts.packages) if opts.packages else "true"
     rootfs.write_file(
         mountpoint,
@@ -863,6 +789,19 @@ def _write_helper_scripts(mountpoint: Path, opts: ExtrasOptions, *, dry_run: boo
         mode=0o755,
         dry_run=dry_run,
     )
+
+    rootfs.ensure_dir(mountpoint, f"{SHARE}/apps", dry_run=dry_run)
+    for name, content in (
+        ("pm3ds-launcher.desktop", LAUNCHER_DESKTOP),
+        ("pm3ds-terminal.desktop", TERMINAL_DESKTOP),
+        ("pm3ds-files.desktop", FILES_DESKTOP),
+    ):
+        rootfs.write_file(mountpoint, f"{SHARE}/apps/{name}", content, dry_run=dry_run)
+    rootfs.write_file(mountpoint, f"{SHARE}/pm3ds.rasi", ROFI_THEME, dry_run=dry_run)
+
+    wallpaper = DATA_DIR / "wallpaper.png"
+    if wallpaper.exists() or dry_run:
+        rootfs.install_file(mountpoint, f"{SHARE}/wallpaper.png", wallpaper, mode=0o644, dry_run=dry_run)
 
 
 def _write_desktop(mountpoint: Path, opts: ExtrasOptions, *, dry_run: bool) -> None:
@@ -882,38 +821,55 @@ def _write_desktop(mountpoint: Path, opts: ExtrasOptions, *, dry_run: bool) -> N
         dry_run=dry_run,
     )
 
-    rootfs.ensure_dir(mountpoint, KEYBOARD_DIR, dry_run=dry_run)
-    rootfs.write_file(mountpoint, f"{KEYBOARD_DIR}/matchbox-keyboard.xml", KEYBOARD_XML, dry_run=dry_run)
+    xinitrc = XINITRC_TEMPLATE.format(layout=layout, variant=variant or "")
+    home = USER_HOME
+    for directory in (
+        home,
+        f"{home}/.config/openbox",
+        f"{home}/.config/tint2",
+        f"{home}/.config/rofi",
+        f"{home}/.config/gtk-3.0",
+        f"{home}/Desktop",
+    ):
+        rootfs.ensure_dir(mountpoint, directory, mode=0o700 if directory == home else 0o755, dry_run=dry_run)
+
+    rootfs.write_file(mountpoint, f"{home}/.xinitrc", xinitrc, mode=0o755, dry_run=dry_run)
+    rootfs.write_file(mountpoint, f"{home}/.config/openbox/rc.xml", OPENBOX_RC, dry_run=dry_run)
+    rootfs.write_file(mountpoint, f"{home}/.config/openbox/menu.xml", OPENBOX_MENU, dry_run=dry_run)
+    rootfs.write_file(mountpoint, f"{home}/.config/tint2/tint2rc", TINT2RC, dry_run=dry_run)
+    rootfs.write_file(mountpoint, f"{home}/.config/rofi/pm3ds.rasi", ROFI_THEME, dry_run=dry_run)
     rootfs.write_file(
         mountpoint,
-        f"{KEYBOARD_DIR}/start-pm3ds-keyboard.sh",
-        KEYBOARD_LAUNCHER,
-        mode=0o755,
-        dry_run=dry_run,
-    )
-    rootfs.write_file(
-        mountpoint,
-        "usr/local/bin/pm3ds-keyboard",
-        f'#!/bin/sh\nexec /{KEYBOARD_DIR}/start-pm3ds-keyboard.sh "$@"\n',
-        mode=0o755,
-        dry_run=dry_run,
-    )
-    rootfs.write_file(
-        mountpoint,
-        "usr/local/bin/pm3ds-buttons",
-        BUTTONS_SCRIPT,
-        mode=0o755,
+        f"{home}/.config/gtk-3.0/settings.ini",
+        """[Settings]
+gtk-theme-name=Adwaita
+gtk-icon-theme-name=Adwaita
+gtk-application-prefer-dark-theme=1
+gtk-font-name=DejaVu Sans 8
+""",
         dry_run=dry_run,
     )
 
-    wm = opts.wm or "jwm"
-    if wm == "none":
-        wm = "xterm"
-    xinitrc = XINITRC_TEMPLATE.format(
-        layout=layout,
-        variant=variant or "",
-        wm=wm,
-    )
+    # System-wide fallbacks, so `startx` also works as root or from another user.
+    rootfs.ensure_dir(mountpoint, "etc/xdg/openbox", dry_run=dry_run)
+    rootfs.ensure_dir(mountpoint, "etc/xdg/tint2", dry_run=dry_run)
+    rootfs.write_file(mountpoint, "etc/xdg/openbox/rc.xml", OPENBOX_RC, dry_run=dry_run)
+    rootfs.write_file(mountpoint, "etc/xdg/openbox/menu.xml", OPENBOX_MENU, dry_run=dry_run)
+    rootfs.write_file(mountpoint, "etc/xdg/tint2/tint2rc", TINT2RC, dry_run=dry_run)
     rootfs.write_file(mountpoint, "root/.xinitrc", xinitrc, mode=0o755, dry_run=dry_run)
-    rootfs.write_file(mountpoint, "root/.jwmrc", JWM_CONFIG, dry_run=dry_run)
-    rootfs.write_file(mountpoint, "etc/sv/agetty-tty1/conf", GETTY_CONF, dry_run=dry_run)
+
+    # Auto-login the desktop user on tty1 and make sure the service is enabled
+    # in the runit default runlevel (this image does not use /var/service).
+    rootfs.write_file(
+        mountpoint,
+        "etc/sv/agetty-tty1/conf",
+        GETTY_CONF.format(user=USER_NAME),
+        dry_run=dry_run,
+    )
+    rootfs.ensure_dir(mountpoint, "etc/runit/runsvdir/default", dry_run=dry_run)
+    rootfs.symlink(
+        mountpoint,
+        "/etc/sv/agetty-tty1",
+        "etc/runit/runsvdir/default/agetty-tty1",
+        dry_run=dry_run,
+    )

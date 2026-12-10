@@ -46,7 +46,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument(
         "--install-mode", choices=["minimal", "standard", "desktop"], help="package profile"
     )
-    p_install.add_argument("--wm", choices=["jwm", "twm", "icewm", "none"], help="desktop window manager")
+    p_install.add_argument(
+        "--wm",
+        choices=["openbox", "jwm", "twm", "icewm", "none"],
+        default="openbox",
+        help="desktop window manager (only openbox is configured)",
+    )
     p_install.add_argument("--packages", help="extra Void packages, space or comma separated")
     p_install.add_argument("--image-dir", help="use local images instead of downloading")
     p_install.add_argument("--no-download", action="store_true", help="only use cached images")

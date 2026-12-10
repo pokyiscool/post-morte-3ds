@@ -1,0 +1,195 @@
+# post-morte-3ds tint2 panel: launcher, taskbar, status, clock, battery.
+# Sized for the 400x240 top screen.
+
+# Background 1: panel
+rounded = 0
+border_width = 0
+border_sides = TBLR
+background_color = #0b1020 94
+border_color = #3ad1c8 60
+background_color_hover = #0b1020 94
+border_color_hover = #3ad1c8 60
+background_color_pressed = #0b1020 94
+border_color_pressed = #3ad1c8 60
+
+# Background 2: task
+rounded = 2
+border_width = 1
+border_sides = TBLR
+background_color = #132033 92
+border_color = #2e4457 100
+background_color_hover = #1b2a3a 100
+border_color_hover = #3ad1c8 70
+background_color_pressed = #244055 100
+border_color_pressed = #3ad1c8 100
+
+# Background 3: active task
+rounded = 2
+border_width = 1
+border_sides = TBLR
+background_color = #2f6f7a 100
+border_color = #3ad1c8 100
+background_color_hover = #357f8b 100
+border_color_hover = #3ad1c8 100
+background_color_pressed = #244055 100
+border_color_pressed = #3ad1c8 100
+
+# Background 4: urgent task
+rounded = 2
+border_width = 1
+border_sides = TBLR
+background_color = #a33a3a 100
+border_color = #ff6b6b 100
+background_color_hover = #c04a4a 100
+border_color_hover = #ff6b6b 100
+background_color_pressed = #a33a3a 100
+border_color_pressed = #ff6b6b 100
+
+# Background 5: tooltip
+rounded = 2
+border_width = 1
+border_sides = TBLR
+background_color = #101a2c 100
+border_color = #2e4457 100
+background_color_hover = #101a2c 100
+border_color_hover = #2e4457 100
+background_color_pressed = #101a2c 100
+border_color_pressed = #2e4457 100
+
+#-------------------------------------
+# Panel
+panel_items = LTECB
+panel_size = 100% 24
+panel_margin = 0 0
+panel_padding = 2 0 2
+panel_background_id = 1
+wm_menu = 0
+panel_dock = 0
+panel_position = bottom center horizontal
+panel_layer = top
+panel_monitor = all
+panel_shrink = 0
+autohide = 0
+autohide_show_timeout = 0
+autohide_hide_timeout = 0.5
+autohide_height = 2
+strut_policy = follow_size
+panel_window_name = pm3ds-panel
+disable_transparency = 1
+mouse_effects = 1
+font_shadow = 0
+
+#-------------------------------------
+# Taskbar
+taskbar_mode = single_desktop
+taskbar_hide_if_empty = 0
+taskbar_padding = 2 0 0
+taskbar_background_id = 0
+taskbar_active_background_id = 0
+taskbar_name = 0
+taskbar_hide_inactive_tasks = 0
+taskbar_hide_different_monitor = 0
+taskbar_hide_different_desktop = 0
+taskbar_always_show_all_desktop_tasks = 0
+taskbar_distribute_size = 1
+taskbar_sort_order = none
+task_align = left
+
+#-------------------------------------
+# Task
+task_text = 0
+task_icon = 1
+task_centered = 1
+urgent_nb_of_blink = 100000
+task_maximum_size = 64 22
+task_padding = 2 2 2
+task_tooltip = 1
+task_thumbnail = 0
+task_font_color = #ffffff 100
+task_background_id = 2
+task_active_background_id = 3
+task_urgent_background_id = 4
+task_iconified_background_id = 2
+mouse_left = toggle_iconify
+mouse_middle = none
+mouse_right = close
+mouse_scroll_up = toggle
+mouse_scroll_down = iconify
+
+#-------------------------------------
+# Launcher
+launcher_padding = 2 2 2
+launcher_background_id = 0
+launcher_icon_background_id = 0
+launcher_icon_size = 16
+launcher_icon_asb = 100 0 0
+launcher_icon_theme_override = 0
+startup_notifications = 1
+launcher_tooltip = 1
+launcher_apps_dir = /usr/local/share/post-morte-3ds/apps
+launcher_item_app = /usr/local/share/post-morte-3ds/apps/pm3ds-launcher.desktop
+launcher_item_app = /usr/local/share/post-morte-3ds/apps/pm3ds-terminal.desktop
+launcher_item_app = /usr/local/share/post-morte-3ds/apps/pm3ds-files.desktop
+
+#-------------------------------------
+# Executor (CPU + network)
+execp = new
+execp_command = /usr/local/bin/pm3ds-statusline
+execp_interval = 4
+execp_continuous = 0
+execp_has_icon = 0
+execp_font = DejaVu Sans Mono 7
+execp_font_color = #8fb3c9 100
+execp_background_id = 0
+execp_centered = 0
+execp_markup = 0
+execp_tooltip =
+execp_padding = 2 0 2
+execp_monitor = all
+
+#-------------------------------------
+# Clock
+time1_format = %H:%M
+time2_format =
+time1_timezone =
+time2_timezone =
+time1_font = DejaVu Sans Mono 8
+time2_font = DejaVu Sans Mono 7
+clock_font_color = #dfe9f2 100
+clock_padding = 3 0
+clock_background_id = 0
+clock_tooltip =
+clock_tooltip_timezone =
+clock_lclick_command =
+clock_rclick_command =
+clock_mclick_command =
+clock_uwheel_command =
+clock_dwheel_command =
+
+#-------------------------------------
+# Battery
+battery_tooltip = 1
+battery_low_status = 15
+battery_low_cmd =
+battery_full_cmd =
+battery_font_color = #dfe9f2 100
+bat1_format = %p
+bat2_format =
+battery_padding = 2 0
+battery_background_id = 0
+battery_hide = 101
+battery_lclick_command =
+battery_rclick_command =
+battery_mclick_command =
+battery_uwheel_command =
+battery_dwheel_command =
+ac_connected_cmd =
+ac_disconnected_cmd =
+
+#-------------------------------------
+# Tooltip
+tooltip_show_timeout = 0.4
+tooltip_hide_timeout = 0.1
+tooltip_padding = 4 3
+tooltip_background_id = 5
+tooltip_font_color = #dfe9f2 100

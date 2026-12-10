@@ -1,0 +1,22 @@
+#!/bin/sh
+# One line for the tint2 executor: CPU load + WiFi SSID (+ battery if tint2
+# did not already draw it). Keep it cheap; tint2 calls it every couple seconds.
+
+cpu=$(awk '{printf "%.2f", $1}' /proc/loadavg 2>/dev/null)
+[ -n "$cpu" ] || cpu="?"
+
+ssid=""
+if command -v iwgetid >/dev/null 2>&1; then
+    ssid=$(iwgetid -r 2>/dev/null)
+fi
+if [ -z "$ssid" ]; then
+    for i in /sys/class/net/*; do
+        [ "$(basename "$i")" = "lo" ] && continue
+        [ "$(cat "$i/operstate" 2>/dev/null)" = "up" ] || continue
+        ssid=$(basename "$i")
+        break
+    done
+fi
+[ -n "$ssid" ] || ssid="off"
+
+printf 'CPU %s  NET %s\n' "$cpu" "$ssid"

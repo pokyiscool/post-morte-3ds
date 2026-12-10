@@ -1,0 +1,25 @@
+#!/bin/sh
+# Start (or toggle) the application launcher. Bound to the physical Start
+# button, Super+D, and the panel's Apps button.
+
+if pgrep -x rofi >/dev/null 2>&1; then
+    pkill -x rofi 2>/dev/null
+    exit 0
+fi
+
+theme="$HOME/.config/rofi/pm3ds.rasi"
+[ -f "$theme" ] || theme="/usr/local/share/post-morte-3ds/pm3ds.rasi"
+
+if command -v rofi >/dev/null 2>&1; then
+    if [ -f "$theme" ]; then
+        exec rofi -show drun -theme "$theme" -icon-theme hicolor
+    fi
+    exec rofi -show drun -icon-theme hicolor
+fi
+
+if command -v dmenu_run >/dev/null 2>&1; then
+    exec dmenu_run -nb '#0b1020' -nf '#dfe9f2' -sb '#2f6f7a' -sf '#08131a' \
+        -fn 'DejaVu Sans Mono-9'
+fi
+
+exec xterm -fa "DejaVu Sans Mono" -fs 9

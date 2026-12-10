@@ -14,8 +14,8 @@ fbdev shadow buffer and its software rotation, which is what makes the menu
 feel instant.
 
 Navigation reads the `hid_buttons` gpio-keys device directly (libinput rejects
-it as a gamepad). A launches, B quits, the d-pad moves, Start opens the JWM
-desktop and Select redraws.
+it as a gamepad). A launches, B quits, the d-pad moves, Start opens the
+Openbox desktop and Select redraws.
 
 Run it from the console:
 

@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""post-morte-3ds on-screen keyboard + trackpad overlay.
+
+A slide-up GTK3 panel with a full keyboard and a laptop-style trackpad. It is
+built for a 400x240 screen and drives the running X session through xdotool, so
+it works with any toolkit (GTK, Qt, xterm, Dillo, ...).
+
+Controls
+  - The physical Circle Pad keeps moving the X pointer as usual.
+  - Drag inside the TRACKPAD area to move the pointer; a tap is a left click.
+  - L / M / R buttons send left / middle / right clicks at the pointer.
+  - APPS opens the rofi launcher, HIDE slides the panel away.
+  - Select on the console toggles this panel (pm3ds-keyboard --toggle).
+
+The panel never takes keyboard focus, so keystrokes go to the app underneath.
+"""
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+try:  # cairo is used to punch a click-through hole while forwarding clicks
+    import cairo  # type: ignore
+except Exception:  # pragma: no cover - cairo is normally present
+    cairo = None
+
+PIDFILE = "/tmp/pm3ds-keyboard-panel.pid"
+ACCENT = "#3ad1c8"
+
+# Label, kind, payload.
+#   ("char", default, shifted) -> typed text
+#   ("key", keysym)            -> a named key
+#   ("mod", name)              -> sticky Ctrl/Alt/Shift
+KEY_ROWS = [
+    [
+        ("1", "char", "1", "!"), ("2", "char", "2", "@"), ("3", "char", "3", "#"),
+        ("4", "char", "4", "$"), ("5", "char", "5", "%"), ("6", "char", "6", "^"),
+        ("7", "char", "7", "&"), ("8", "char", "8", "*"), ("9", "char", "9", "("),
+        ("0", "char", "0", ")"), ("-", "char", "-", "_"), ("\u232b", "key", "BackSpace"),
+    ],
+    [
+        ("q", "char", "q", "Q"), ("w", "char", "w", "W"), ("e", "char", "e", "E"),
+        ("r", "char", "r", "R"), ("t", "char", "t", "T"), ("y", "char", "y", "Y"),
+        ("u", "char", "u", "U"), ("i", "char", "i", "I"), ("o", "char", "o", "O"),
+        ("p", "char", "p", "P"), ("[", "char", "[", "{"), ("]", "char", "]", "}"),
+    ],
+    [
+        ("a", "char", "a", "A"), ("s", "char", "s", "S"), ("d", "char", "d", "D"),
+        ("f", "char", "f", "F"), ("g", "char", "g", "G"), ("h", "char", "h", "H"),
+        ("j", "char", "j", "J"), ("k", "char", "k", "K"), ("l", "char", "l", "L"),
+        (";", "char", ";", ":"), ("'", "char", "'", '"'), ("\u23ce", "key", "Return"),
+    ],
+    [
+        ("Shift", "mod", "shift"), ("z", "char", "z", "Z"), ("x", "char", "x", "X"),
+        ("c", "char", "c", "C"), ("v", "char", "v", "V"), ("b", "char", "b", "B"),
+        ("n", "char", "n", "N"), ("m", "char", "m", "M"), (",", "char", ",", "<"),
+        (".", "char", ".", ">"), ("/", "char", "/", "?"), ("Shift", "mod", "shift"),
+    ],
+    [
+        ("Ctrl", "mod", "ctrl"), ("Alt", "mod", "alt"), ("Tab", "key", "Tab"),
+        ("Space", "char", " ", " "), ("Esc", "key", "Escape"), ("\u2190", "key", "Left"),
+        ("\u2191", "key", "Up"), ("\u2193", "key", "Down"), ("\u2192", "key", "Right"),
+    ],
+]
+
+CSS = b"""
+window#pm3ds-panel {
+    background-color: rgba(8, 14, 24, 0.94);
+    border-top: 2px solid #3ad1c8;
+}
+button.pm3ds-key {
+    padding: 0 2px;
+    min-height: 18px;
+    min-width: 18px;
+    font-size: 9px;
+    border-radius: 3px;
+    background-image: none;
+    background-color: #1b2a3a;
+    color: #dfe9f2;
+    border: 1px solid #2e4457;
+    box-shadow: none;
+}
+button.pm3ds-key:hover { background-color: #244055; }
+button.pm3ds-key:active { background-color: #2f6f7a; color: #08131a; }
+button.pm3ds-mod:checked { background-color: #3ad1c8; color: #08131a; }
+button.pm3ds-soft {
+    padding: 0 4px;
+    min-height: 18px;
+    font-size: 8px;
+    border-radius: 3px;
+    background-image: none;
+    background-color: #14212f;
+    color: #8fb3c9;
+    border: 1px solid #2e4457;
+}
+button.pm3ds-soft:hover { background-color: #1f4a55; color: #dfe9f2; }
+eventbox.pm3ds-pad {
+    background-color: #101a2c;
+    border: 1px solid #2e4457;
+    border-radius: 4px;
+}
+label.pm3ds-padlabel { color: #5f7f93; font-size: 8px; }
+"""
+
+
+def _run(*args: str) -> None:
+    try:
+        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def _active_window() -> str | None:
+    try:
+        out = subprocess.check_output(["xdotool", "getactivewindow"], stderr=subprocess.DEVNULL)
+        return out.decode().strip() or None
+    except Exception:
+        return None
+
+
+class Panel:
+    def __init__(self, start_hidden: bool = True) -> None:
+        self.win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        self.win.set_name("pm3ds-panel")
+        self.win.set_wmclass("pm3ds-keyboard-panel", "pm3ds-keyboard-panel")
+        self.win.set_decorated(False)
+        self.win.set_resizable(False)
+        self.win.set_keep_above(True)
+        self.win.set_skip_taskbar_hint(True)
+        self.win.set_skip_pager_hint(True)
+        self.win.set_accept_focus(False)
+        self.win.set_can_focus(False)
+        self.win.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+        self.win.connect("delete-event", lambda *_: True)
+
+        self.shift = False
+        self.ctrl = False
+        self.alt = False
+        self.target: str | None = None
+        self.visible = not start_hidden
+        self._y = 0.0
+        self._animating = False
+
+        self._apply_css()
+        self._build()
+
+        self.win.set_default_size(400, 200)
+        if start_hidden:
+            self.win.hide()
+
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self._on_signal)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_quit)
+        GLib.timeout_add(500, self._keep_alive)
+        self._write_pid()
+
+    # -- setup -------------------------------------------------------------
+    def _apply_css(self) -> None:
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        screen = Gdk.Screen.get_default()
+        if screen is not None:
+            Gtk.StyleContext.add_provider_for_screen(
+                screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
+    def _build(self) -> None:
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        outer.set_border_width(3)
+
+        # Trackpad + mouse buttons.
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+        self.pad = Trackpad(self)
+        self.pad.set_size_request(250, 54)
+        top.pack_start(self.pad, True, True, 0)
+
+        btns = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        for label, button in (("L", 1), ("M", 2), ("R", 3)):
+            b = self._soft(label)
+            b.connect("clicked", lambda _w, n=button: self.click(n))
+            row1.pack_start(b, True, True, 0)
+        row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        apps = self._soft("APPS")
+        apps.connect("clicked", lambda *_: _run("/usr/local/bin/pm3ds-launcher"))
+        hide = self._soft("HIDE")
+        hide.connect("clicked", lambda *_: self.hide())
+        row2.pack_start(apps, True, True, 0)
+        row2.pack_start(hide, True, True, 0)
+        btns.pack_start(row1, True, True, 0)
+        btns.pack_start(row2, True, True, 0)
+        top.pack_start(btns, False, False, 0)
+        outer.pack_start(top, False, False, 0)
+
+        # Key rows.
+        for row in KEY_ROWS:
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=1)
+            box.set_homogeneous(True)
+            for spec in row:
+                label = spec[0]
+                kind = spec[1]
+                if kind == "mod":
+                    b = Gtk.ToggleButton(label=label)
+                    b.get_style_context().add_class("pm3ds-mod")
+                    b.get_style_context().add_class("pm3ds-key")
+                    b.connect("toggled", self._on_mod, spec[2])
+                else:
+                    b = Gtk.Button(label=label)
+                    b.get_style_context().add_class("pm3ds-key")
+                    b.connect("clicked", self._on_key, spec)
+                box.pack_start(b, True, True, 0)
+            outer.pack_start(box, False, False, 0)
+
+        self.win.add(outer)
+        self.win.connect("size-allocate", self._on_size)
+
+    def _soft(self, label: str) -> Gtk.Button:
+        b = Gtk.Button(label=label)
+        b.get_style_context().add_class("pm3ds-soft")
+        return b
+
+    def _on_size(self, _w, alloc) -> None:
+        if not self._animating:
+            self._y = float(alloc.y)
+
+    # -- click / pointer ---------------------------------------------------
+    def warp(self, dx: float, dy: float) -> None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        seat = display.get_default_seat()
+        pointer = seat.get_pointer()
+        pos = pointer.get_position()
+        if len(pos) == 3:
+            _screen, px, py = pos
+        else:  # pragma: no cover - older bindings
+            px, py = pos[1], pos[2]
+        screen = Gdk.Screen.get_default()
+        width = screen.get_width() if screen else 400
+        height = screen.get_height() if screen else 240
+        nx = max(0, min(width - 1, int(px + dx)))
+        ny = max(0, min(height - 1, int(py + dy)))
+        display.warp_pointer(screen, nx, ny)
+
+    def click(self, button: int) -> None:
+        """Click at the pointer, temporarily making the panel click-through."""
+        win = self.win.get_window()
+        if win is None or cairo is None:
+            _run("xdotool", "click", str(button))
+            return
+        try:
+            win.input_shape_combine_region(cairo.Region(), 0, 0)
+        except Exception:
+            _run("xdotool", "click", str(button))
+            return
+
+        def send() -> bool:
+            _run("xdotool", "click", str(button))
+            GLib.timeout_add(45, restore)
+            return False
+
+        def restore() -> bool:
+            try:
+                win.input_shape_combine_region(None, 0, 0)
+            except Exception:
+                pass
+            return False
+
+        GLib.timeout_add(20, send)
+
+    # -- keyboard ----------------------------------------------------------
+    def _focus_target(self) -> None:
+        if self.target:
+            _run("xdotool", "windowactivate", "--sync", self.target)
+
+    def _on_mod(self, button: Gtk.ToggleButton, name: str) -> None:
+        active = button.get_active()
+        if name == "shift":
+            self.shift = active
+        elif name == "ctrl":
+            self.ctrl = active
+        elif name == "alt":
+            self.alt = active
+
+    def _on_key(self, _button: Gtk.Button, spec) -> None:
+        kind = spec[1]
+        self._focus_target()
+        if kind == "key":
+            _run("xdotool", "key", spec[2])
+            return
+        # char
+        default, shifted = spec[2], spec[3]
+        char = shifted if self.shift else default
+        mods = []
+        if self.ctrl:
+            mods.append("ctrl")
+        if self.alt:
+            mods.append("alt")
+        if mods:
+            _run("xdotool", "key", "+".join(mods + [char]))
+        else:
+            _run("xdotool", "type", "--delay", "0", "--clearmodifiers", char)
+
+    # -- show / hide -------------------------------------------------------
+    def show(self) -> None:
+        self.target = _active_window()
+        self.visible = True
+        self.win.show_all()
+        GLib.idle_add(self._slide_in)
+
+    def hide(self) -> None:
+        self.visible = False
+        self._slide_out()
+
+    def toggle(self) -> None:
+        if self.visible:
+            self.hide()
+        else:
+            self.show()
+
+    def _slide_in(self) -> bool:
+        screen = Gdk.Screen.get_default()
+        height = screen.get_height() if screen else 240
+        width = screen.get_width() if screen else 400
+        _w, h = self.win.get_size()
+        self._animate(float(height), float(height - h), width)
+
+    def _slide_out(self) -> None:
+        screen = Gdk.Screen.get_default()
+        height = screen.get_height() if screen else 240
+        width = screen.get_width() if screen else 400
+        self._animate(self._y, float(height), width, hide_after=True)
+
+    def _animate(self, y0: float, y1: float, width: int, hide_after: bool = False) -> None:
+        if self._animating:
+            return
+        self._animating = True
+        self._y = y0
+
+        def step() -> bool:
+            self._y += (y1 - self._y) * 0.35
+            if abs(y1 - self._y) <= 1.0:
+                self._y = y1
+                self.win.move(0, int(self._y))
+                self._animating = False
+                if hide_after:
+                    self.win.hide()
+                return False
+            self.win.move(0, int(self._y))
+            return True
+
+        self.win.move(0, int(self._y))
+        GLib.timeout_add(16, step)
+
+    # -- lifecycle ---------------------------------------------------------
+    def _on_signal(self) -> bool:
+        GLib.idle_add(self.toggle)
+        return True
+
+    def _on_quit(self) -> bool:
+        self._remove_pid()
+        Gtk.main_quit()
+        return False
+
+    def _keep_alive(self) -> bool:
+        self._write_pid()
+        return True
+
+    def _write_pid(self) -> None:
+        try:
+            with open(PIDFILE, "w", encoding="ascii") as handle:
+                handle.write(str(os.getpid()))
+        except OSError:
+            pass
+
+    def _remove_pid(self) -> None:
+        try:
+            if open(PIDFILE, encoding="ascii").read().strip() == str(os.getpid()):
+                os.unlink(PIDFILE)
+        except OSError:
+            pass
+
+
+class Trackpad(Gtk.EventBox):
+    def __init__(self, panel: Panel) -> None:
+        super().__init__()
+        self.panel = panel
+        self.get_style_context().add_class("pm3ds-pad")
+        self.set_visible_window(True)
+        self.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+        )
+        label = Gtk.Label(label="TRACKPAD  \u2014  drag to move, tap to click")
+        label.get_style_context().add_class("pm3ds-padlabel")
+        self.add(label)
+        self.dragging = False
+        self.last = (0.0, 0.0)
+        self.travel = 0.0
+        self.started = 0.0
+        self.connect("button-press-event", self._press)
+        self.connect("motion-notify-event", self._motion)
+        self.connect("button-release-event", self._release)
+
+    def _press(self, _w, event) -> bool:
+        if event.button == 1:
+            self.dragging = True
+            self.last = (event.x, event.y)
+            self.travel = 0.0
+            self.started = time.time()
+            return True
+        return False
+
+    def _motion(self, _w, event) -> bool:
+        if not self.dragging:
+            return False
+        dx = event.x - self.last[0]
+        dy = event.y - self.last[1]
+        self.last = (event.x, event.y)
+        self.travel += abs(dx) + abs(dy)
+        # 2.0x feels close to a laptop trackpad on this tiny screen.
+        self.panel.warp(dx * 2.0, dy * 2.0)
+        return True
+
+    def _release(self, _w, event) -> bool:
+        if event.button == 1 and self.dragging:
+            self.dragging = False
+            if self.travel < 6 and (time.time() - self.started) < 0.4:
+                self.panel.click(1)
+            return True
+        return False
+
+
+def main() -> int:
+    if "--toggle" in sys.argv:
+        try:
+            with open(PIDFILE, encoding="ascii") as handle:
+                pid = int(handle.read().strip())
+            os.kill(pid, signal.SIGUSR1)
+            return 0
+        except Exception:
+            pass
+        # Not running yet: start it visible.
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "--show"])
+        return 0
+
+    start_hidden = "--show" not in sys.argv
+    panel = Panel(start_hidden=start_hidden)
+    if not start_hidden:
+        GLib.idle_add(panel._slide_in)
+    Gtk.main()
+    panel._remove_pid()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

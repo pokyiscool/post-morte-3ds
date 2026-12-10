@@ -7,8 +7,9 @@ Turn a Nintendo 3DS microSD card into a **real Linux system**.
 boots on original 3DS, 2DS, 3DS XL and New 3DS consoles through the Luma3DS
 chainloader. It detects the card, asks a short setup questionnaire, partitions
 it (FAT32 + ext4), downloads the official images, and adds a post-morte-3ds
-starter layer: **Xorg + JWM**, helper commands, WiFi and sound scripts, and
-first-boot package provisioning.
+starter layer: an **Openbox desktop** with a panel, app launcher, on-screen
+keyboard/trackpad and auto-login, plus helper commands, WiFi and sound scripts,
+and first-boot package provisioning.
 
 > **What this is not:** it is not a fake "Linux-like" app. It installs the real
 > Linux kernel and userland. It is also not magic: the 3DS boots Linux **only**
@@ -28,28 +29,35 @@ first-boot package provisioning.
 | Virtual keyboard on the bottom screen | ✅ built into 3DS-Linux |
 | Top screen 400×240 (2D), auto-rotated for X | ✅ |
 | New 3DS / 2DS XL CPU clock | ✅ 804 MHz via bundled patched loader (upstream loader drops to 268 MHz) |
-| 3DS-style home menu | ✅ `pm3ds-home`, direct framebuffer, no X |
-| X11 / lightweight desktops | ✅ Xorg + JWM + xterm |
+| 3DS-style home menu | ✅ optional `pm3ds-home`, direct framebuffer, no X |
+| X11 / lightweight desktops | ✅ Xorg + Openbox + tint2 + rofi |
+| Auto-login desktop | ✅ boots straight into X as the user `3ds` (no password prompt) |
+| On-screen keyboard + trackpad | ✅ custom GTK3 slide-up panel (Select toggles) |
+| Light animations | ✅ xcompmgr fades/shadows, sliding panel, splash |
 | App suite | ✅ Dillo, pcmanfm, mc, nnn, epdfview, gpicview, xarchiver, leafpad, sc-im, calcurse, galculator, xboard/GNU Chess, frotz, scrot |
 | Circle pad as mouse + A/B/Start/d-pad in X | ✅ `pm3ds-buttons` bridge |
 | Sound | ❌ no working audio driver upstream |
 | Power-off from Linux | ⚠️ kernel panics just before power-off |
 | WiFi (Atheros AR6014) | ⚠️ matching `ath6kl_sdio` modules now ship; you still must import the console's AR6014 firmware — see [WiFi](#wifi-firmware-experimental) |
 
-The **desktop profile is the default**. After boot it opens **`pm3ds-home`**,
-a 3DS-style icon grid drawn straight into the framebuffer — no X server and no
-software rotation, so the d-pad/A interaction feels immediate. **A** opens the
-selected app, **B** returns to the shell, and **Start** opens the full desktop.
-The grid contains Terminal, Files, Dillo, PDF, Images, Archives, sc-im,
-calcurse, Chess, Frotz, Desktop and Power.
+The **desktop profile is the default**. Linux auto-logs in as the passwordless
+user **`3ds`** on tty1 and starts X straight into **Openbox** — no login prompt
+and no `startx` needed. The desktop is made of small, fast pieces:
 
-The desktop itself installs Xorg with the `fbdev` driver, **JWM** (Joe's Window
-Manager, about 0.4 MiB), `xterm`, DejaVu fonts, `onboard` (GTK on-screen
-keyboard, toggled with **Select**), and a grouped **Start** menu. The circle
-pad moves the pointer and `pm3ds-buttons` maps **A/B/X/Y/Start/d-pad** to
-clicks and keys, so the desktop is usable without a USB keyboard. `startx`
-launches the desktop. To skip the menu at boot, add `export PM3DS_NO_HOME=1`
-to `/root/.bash_profile`; `pm3ds-home` always starts it manually.
+- **Openbox** window manager with a dark theme and a right-click desktop menu.
+- **tint2** panel at the bottom: launcher button, task list, live CPU/network
+  text, clock and battery.
+- **rofi** as the app launcher. The physical **Start** button (and `Super+D`)
+  opens it at any time.
+- A custom **GTK3 slide-up panel** with a full on-screen keyboard *and* a
+  laptop-style trackpad. **Select** slides it in or out. Drag inside the pad to
+  move the pointer, tap to click, and use L/M/R for mouse buttons.
+- **feh** wallpaper and **xcompmgr** for light window fades and shadows.
+
+The circle pad moves the pointer and `pm3ds-buttons` maps **A/B/X/Y/Start/
+Select/d-pad** to clicks and keys, so the desktop is usable without a USB
+keyboard. The optional `pm3ds-home` framebuffer menu is still installed; run it
+from a shell if you want the old 3DS-style grid.
 
 Packages are installed **without qemu** by resolving the ARMv6 repository and
 unpacking the `.xbps` archives directly into the rootfs. qemu-user is still
@@ -278,8 +286,8 @@ The questionnaire looks like this (defaults in **bold**):
 | --- | --- |
 | Which 3DS model? | **New 3DS / New 2DS XL** or Original 3DS / 2DS / 3DS XL |
 | FAT32 partition size | **1024 MiB** (enough for Luma3DS, kernel, saves) |
-| Install profile | **desktop** — Xorg + JWM + xterm |
-| Desktop window manager | **jwm** |
+| Install profile | **desktop** — Xorg + Openbox + tint2 + rofi |
+| Desktop | **openbox** (fully configured; the desktop also auto-logs in) |
 | Hostname | **3ds** |
 | Timezone | your local zone, e.g. `America/New_York` |
 | Keyboard layout | **us**, or `uk`, `de`, `fr`, `dvorak`, `colemak` |
@@ -298,7 +306,7 @@ Use this only when you are certain of the device path:
   --device /dev/sda \
   --model new \
   --install-mode desktop \
-  --wm jwm \
+  --wm openbox \
   --fat-size 1024 \
   --hostname 3ds \
   --timezone America/New_York \
@@ -321,8 +329,9 @@ confirmation. There is no second prompt.
    kernel, so the overlay is not optional).
 5. Extracts the Void Linux root filesystem to ext4, then installs the matching
    `7.2.0` kernel modules (including `ath6kl_sdio`).
-6. Writes the WiFi helper, sound helper, status helper, JWM session, gamepad
-   bridge (`pm3ds-buttons`), keyboard configuration and first-boot images.
+6. Writes the WiFi helper, sound helper, status helper, the Openbox session,
+   panel/launcher themes, on-screen keyboard panel, gamepad bridge
+   (`pm3ds-buttons`), the desktop user `3ds`, console auto-login and boot splash.
 7. Resolves and unpacks the ARMv6 packages directly (no qemu).
 8. Prints the login details and boot instructions.
 
@@ -370,9 +379,9 @@ start the Y payload. With it, the card is self-contained.
 3. Power the 3DS **off completely**.
 4. **Hold Y**, then press the power button. Keep holding Y until the
    **FIRM Linux Loader** appears.
-5. Wait for the kernel messages to finish. The console auto-logs in as `root`
-   and opens the **home menu**. Move with the d-pad, open with **A**, and press
-   **B** to reach a shell.
+5. Wait for the kernel messages to finish. Linux **auto-logs in as `3ds`** on
+   tty1 and starts the Openbox desktop with the panel, wallpaper and a short
+   splash animation.
 6. `tty2`–`tty6` still show a password prompt:
    - username: `root`
    - password: the one you chose in Step 4 (or `a` if you kept the default)
@@ -384,8 +393,9 @@ If the 3DS home menu boots instead of Linux, see
 
 ## Step 7 — First boot inside Linux
 
-The console auto-logs in and opens the home menu. Press **B** to reach a shell
-and check that everything the installer wrote is present:
+The console auto-logs in and drops you straight into the desktop. To reach a
+shell, press **Start**, choose **Terminal**, or switch to a text VT with
+`Ctrl+Alt+F2` (root / your password). Useful checks:
 
 ```sh
 pm3ds-status       # hostname, uptime, memory, battery, network interfaces
@@ -393,50 +403,27 @@ pm3ds-sound        # probes audio and honestly reports the upstream limitation
 pm3ds-wifi         # WiFi wizard (see the limitation below)
 ```
 
-Start the desktop with the **DESKTOP** tile, the **Start** button, or:
+You should see the **Openbox** desktop with the **tint2** panel along the
+bottom of the top screen. Right-click the desktop for a small menu, or press
+**Start** for the full app launcher:
 
-```sh
-startx
-```
-
-You should get JWM with a taskbar at the bottom of the top screen. Press
-**Start**, or right-click the desktop, for:
-
+- App launcher (**rofi**)
 - Terminal (`xterm`)
-- Midnight Commander (`mc`)
-- Text editor (`nano`)
-- Task manager (`htop`)
-- Calculator and clock
-- Network (WiFi setup, status)
-- System (sound check, restart, exit, reboot, power off)
+- Files (`pcmanfm`)
+- Web (`dillo`)
+- Tools: on-screen keyboard, system status, sound check, WiFi setup, screenshot
+- Reboot, power off, exit desktop
 
 The top screen is a **240×400 portrait framebuffer** driven as a 400×240
 upright image. The kernel text console rotates it with `fbcon=rotate:1`; the
 installer gives Xorg the matching `Option "Rotate" "CW"` in
 `/etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf`, so the desktop is upright and the
 logical X screen is 400×240. Keep windows small: Xorg uses the CPU-only
-`fbdev` driver, so scrolling is visibly slower than on a PC.
+`fbdev` driver, so scrolling is visibly slower than on a PC. If the desktop is
+slow, set `PM3DS_NO_COMPOSITOR=1` before `startx` to disable xcompmgr fades.
 
 The bundled loader also starts the New 3DS CPU at **804 MHz** instead of the
 268 MHz that upstream's loader falls back to, roughly tripling desktop speed.
-
-#### Home menu controls
-
-`pm3ds-home` runs before X and writes the 400×240 image straight into the
-framebuffer. It redraws only the tile that changed, so the selection moves
-immediately:
-
-| Button | Action |
-| --- | --- |
-| D-pad | Move between icons |
-| **A** | Open the selected app |
-| **B** / **Y** | Leave the menu for a shell |
-| **Start** | Open the full JWM desktop |
-| **Select** | Redraw the menu (and update the clock) |
-
-The **POWER** tile offers reboot, power-off and exit to the shell. Apps such as
-`sc-im`, `calcurse` and `frotz` run in the text console; the others start X for
-that one app and return to the menu when the app or JWM exits.
 
 #### Controls in X
 
@@ -450,45 +437,61 @@ The circle pad already moves the pointer. The installer also runs
 | **B** | Right click |
 | **X** | Middle click |
 | **Y** | Escape |
-| **Start** | Open the JWM menu |
-| **Select** | Toggle the on-screen keyboard |
+| **Start** | Open the app launcher (rofi) |
+| **Select** | Slide the on-screen keyboard + trackpad panel in/out |
 | D-pad | Arrow keys |
 | L / R | PageUp / PageDown |
 
-The bottom screen virtual keyboard works in the console; inside X11 use the
-`onboard` on-screen keyboard (also toggled with **Select**):
+#### On-screen keyboard and trackpad
 
-```sh
-pm3ds-keyboard &
-```
+Select toggles a custom GTK3 panel that slides up from the bottom. It contains
+a full keyboard and a laptop-style trackpad:
+
+- **Drag** inside the trackpad to move the pointer.
+- **Tap** the trackpad for a left click.
+- **L / M / R** send left, middle and right clicks.
+- **APPS** opens the launcher and **HIDE** slides the panel away.
+- The panel never steals keyboard focus, so typed keys go to the app below.
+
+The historical `pm3ds-keyboard` command is a thin wrapper around
+`pm3ds-keyboard-panel --toggle`.
+
+#### Optional 3DS-style home menu
+
+`pm3ds-home` is still installed. It runs before X and writes the 400×240 grid
+straight into the framebuffer, which is handy on a slow card. Run
+`pm3ds-home` from a shell; the d-pad/A interaction is identical to the older
+build.
 
 #### Apps included
 
-The **Start** menu is grouped so it fits the 400×240 screen. Everything below is
-installed and works offline (except the browser, which needs WiFi):
+Everything below is installed and works offline (except the browser, which
+needs WiFi):
 
 | Group | App |
 | --- | --- |
-| Desktop | JWM, xterm, `onboard`, `scrot` (screenshots to `/root`) |
+| Desktop | Openbox, tint2, rofi, xcompmgr, feh, xterm, `scrot` |
 | Files | `pcmanfm` (graphical), `mc`, `nnn`, `xarchiver` |
 | Internet | `dillo` (tiny browser), WiFi setup, status |
 | Documents | `epdfview` (PDF), `gpicview` (images), `leafpad` (text) |
 | Office | `sc-im` (spreadsheet), `calcurse` (calendar), `galculator`, `xclock` |
 | Games | `xboard` + GNU Chess, `frotz` (text adventures) |
-| System | `htop`, sound check, restart/exit/reboot/power off, `dmenu_run` |
+| System | `htop`, sound check, restart/exit/reboot/power off |
 
 Only launch one heavy GTK app at a time; 256 MB is shared with the system.
 
 Useful first commands:
 
 ```sh
-passwd                 # change the root password
+passwd                 # change the root password (the desktop user has none)
 pm3ds-provision        # retry the starter packages (needs working WiFi)
 xbps-install -Syu      # update the system (needs working WiFi)
 poweroff               # may kernel-panic just before shutting down
 ```
 
-To leave the desktop, close JWM from its menu or press `Ctrl+Alt+Backspace`.
+To leave the desktop, choose **Exit desktop** from the right-click menu or
+press `Ctrl+Alt+Backspace`; you will land in a shell as `3ds`. Run `startx` to
+return, or log out and use a text VT for root.
 
 ---
 
@@ -611,7 +614,7 @@ Useful `install` flags:
 --fat-size 1024              MiB
 --rootfs-size 4096           MiB (default: rest of card)
 --install-mode minimal|standard|desktop
---wm jwm|twm|icewm|none
+--wm openbox|jwm|twm|icewm|none
 --hostname 3ds
 --timezone America/New_York
 --keymap us|uk|de|fr|dvorak|colemak
@@ -677,9 +680,30 @@ If the home menu boots, power off and retry. Do not remove the card while the
 
 ### The screen stays on the FIRM Linux Loader / black screen
 
-Wait 30–60 seconds; some cards are slow. If it never reaches a login prompt,
+Wait 30–60 seconds; some cards are slow. If it never reaches the desktop,
 power off, put the card back in the PC, and re-check the FAT partition with the
 commands in [Step 5](#step-5--verify-the-card). The kernel and DTBs must exist.
+
+### It stops at a login prompt instead of the desktop
+
+The desktop user is auto-logged in by `/etc/sv/agetty-tty1/conf`. Check it on the
+card from a PC:
+
+```sh
+grep autologin /mnt/3ds-root/etc/sv/agetty-tty1/conf
+# GETTY_ARGS="--noclear --autologin 3ds"
+ls -l /mnt/3ds-root/etc/runit/runsvdir/default/agetty-tty1
+```
+
+If the link is missing, enable the service again with
+`pm3ds customize`/a reinstall, or from a root shell on the console:
+
+```sh
+ln -sfn /etc/sv/agetty-tty1 /etc/runit/runsvdir/default/agetty-tty1
+```
+
+You can always log in at tty2–tty6 as `root` with your password and run `startx`
+once you are logged in as `3ds` (or set `PM3DS_NO_X=1` to keep a text console).
 
 ### `startx` fails or exits immediately
 
@@ -725,9 +749,9 @@ sudo sed -i '/Driver "fbdev"/a\    Option "Rotate" "CW"' \
   /mnt/etc/X11/xorg.conf.d/10-pm3ds-fbdev.conf
 ```
 
-The `fbdev` driver then presents a 400×240 logical screen. The default
-terminal is `xterm -fs 9 -geometry 60x14` so it fits above the JWM tray; old
-sessions can start one with:
+The `fbdev` driver then presents a 400×240 logical screen. The tint2 panel is
+24 px tall, so windows should stay below 216 px; old sessions can start a
+terminal with:
 
 ```sh
 xterm -fa "DejaVu Sans Mono" -fs 9 -geometry 60x14+0+0 &
@@ -751,6 +775,36 @@ nohup /usr/local/bin/pm3ds-buttons >/tmp/pm3ds-buttons.log 2>&1 &
 ```
 
 It needs the physical device, so it only works on the 3DS, not in a PC chroot.
+
+### Select does not show the on-screen keyboard
+
+The panel is one long-running GTK process with a pidfile. Check it and read its
+log:
+
+```sh
+pgrep -af pm3ds-keyboard-panel
+cat /tmp/pm3ds-panel.log
+```
+
+Start it by hand, visible, to test it:
+
+```sh
+/usr/local/bin/pm3ds-keyboard-panel --show &
+```
+
+If it errors, confirm `gtk+3`, `python3-gobject` and `python3-cairo` are
+installed (`xbps-query -l | grep -E 'gtk\+3|python3-gobject'`).
+
+### Animations feel too slow
+
+xcompmgr adds fades and soft shadows but runs on the CPU. Disable it and restart
+the session:
+
+```sh
+PM3DS_NO_COMPOSITOR=1 startx
+```
+
+The slide-up panel and splash are independent of the compositor.
 
 ### The desktop is still slow, or the CPU looks stuck at 268 MHz
 
@@ -852,7 +906,7 @@ pm3ds/
   partition.py   sfdisk + mkfs
   downloads.py   official image cache with resume and LFS fallback
   rootfs.py      mount / extract / write files as root
-  extras.py      JWM/xterm session, helper scripts, keyboard, identity
+  extras.py      Openbox/panel/session, auto-login, helper scripts, identity
   offline.py     resolve + unpack ARMv6 .xbps packages without qemu
   customize.py   package profiles and install entry points
   wifi.py        GM9 staging + firmware import

@@ -1,0 +1,82 @@
+/**
+ * post-morte-3ds rofi launcher theme.
+ * Dark, full-width drop-down tuned for the 400x240 top screen.
+ */
+
+* {
+    background-color:            rgba(11, 16, 32, 96 %);
+    text-color:                  #dfe9f2;
+    border-color:                rgba(58, 209, 200, 100 %);
+    font:                        "DejaVu Sans Mono 9";
+
+    normal-background:           rgba(0, 0, 0, 0 %);
+    normal-foreground:           #dfe9f2;
+    alternate-normal-background: rgba(19, 32, 51, 100 %);
+    alternate-normal-foreground: #dfe9f2;
+    selected-normal-background:  #3ad1c8;
+    selected-normal-foreground:  #08131a;
+
+    active-background:           rgba(47, 111, 122, 100 %);
+    active-foreground:           #ffffff;
+    selected-active-background:  #3ad1c8;
+    selected-active-foreground:  #08131a;
+
+    urgent-background:           #a33a3a;
+    urgent-foreground:           #ffffff;
+    selected-urgent-background:  #ff6b6b;
+    selected-urgent-foreground:  #08131a;
+
+    separatorcolor:              #2e4457;
+    scrollbar-handle:            #2e4457;
+}
+
+window {
+    location: north;
+    anchor:   north;
+    width:    100%;
+    border:   2;
+    padding:  4;
+}
+
+mainbox {
+    spacing: 2px;
+}
+
+inputbar {
+    background-color: rgba(19, 32, 51, 100 %);
+    padding:          3px 4px;
+}
+
+prompt {
+    text-color: #3ad1c8;
+    padding:    0 4px;
+}
+
+entry {
+    text-color: #dfe9f2;
+}
+
+listview {
+    lines:        6;
+    fixed-height: false;
+    spacing:      2px;
+    scrollbar:    false;
+}
+
+element {
+    padding: 2px 4px;
+}
+
+element-icon {
+    size: 16px;
+}
+
+element selected {
+    background-color: #3ad1c8;
+    text-color:       #08131a;
+}
+
+element-text, element-icon {
+    background-color: inherit;
+    text-color:       inherit;
+}
